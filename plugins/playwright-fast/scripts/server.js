@@ -289,11 +289,8 @@ class PersistentRuntime {
       }
       if (evidence === "visual" || evidence === "diag") {
         phase = "screenshot";
-        image = await this.page.screenshot({
-          ...(contract.screenshot?.path ? { path: contract.screenshot.path } : {}),
-          fullPage: Boolean(contract.screenshot?.fullPage),
-          timeout: screenshotTimeoutMs(this.defaultTimeoutMs, this.defaultNavigationTimeoutMs),
-        });
+        image = await flow.screenshot(contract.screenshot,
+          screenshotTimeoutMs(this.defaultTimeoutMs, this.defaultNavigationTimeoutMs));
       }
 
       const healthFailure =
@@ -322,12 +319,13 @@ class PersistentRuntime {
         image,
       };
     } catch (error) {
-      const failureKind = classifyFailure(error, phase);
+      const localScreenshotFailure = phase === "screenshot" && contract?.screenshot?.target;
+      const failureKind = localScreenshotFailure ? "locator" : classifyFailure(error, phase);
       let failureObservation;
-      if (failureKind === "locator" && this.page && !this.page.isClosed()) {
+      if (!localScreenshotFailure && failureKind === "locator" && this.page && !this.page.isClosed()) {
         try { failureObservation = await observe(this.page.locator("body"), { maxChars: 2500, timeoutMs: 500, preferDialog: true }); } catch {}
       }
-      if (failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !image && this.page && !this.page.isClosed()) {
+      if (!localScreenshotFailure && failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !image && this.page && !this.page.isClosed()) {
         try {
           image = await this.page.screenshot({
             ...(contract?.screenshot?.path ? { path: contract.screenshot.path } : {}),

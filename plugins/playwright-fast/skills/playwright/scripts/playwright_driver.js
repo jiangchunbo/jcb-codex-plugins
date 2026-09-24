@@ -166,12 +166,10 @@ async function runContract(contract) {
     }
     if (evidence === "visual" || evidence === "diag") {
       phase = "screenshot";
-      screenshotPath = contract.screenshot?.path || defaultScreenshotPath(id);
-      await page.screenshot({
-        path: screenshotPath,
-        fullPage: Boolean(contract.screenshot?.fullPage),
-        timeout: screenshotTimeoutMs(defaultTimeoutMs, defaultNavigationTimeoutMs),
-      });
+      const destination = contract.screenshot?.path || defaultScreenshotPath(id);
+      await flow.screenshot({ ...contract.screenshot, path: destination },
+        screenshotTimeoutMs(defaultTimeoutMs, defaultNavigationTimeoutMs));
+      screenshotPath = destination;
     }
 
     const healthFailure =
@@ -194,8 +192,9 @@ async function runContract(contract) {
       ...(contract.captureRouteCalls ? { routeCalls } : {}),
     });
   } catch (error) {
-    const failureKind = classifyFailure(error, phase);
-    if (failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !screenshotPath) {
+    const localScreenshotFailure = phase === "screenshot" && contract?.screenshot?.target;
+    const failureKind = localScreenshotFailure ? "locator" : classifyFailure(error, phase);
+    if (!localScreenshotFailure && failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !screenshotPath) {
       screenshotPath = contract?.screenshot?.path || defaultScreenshotPath(id, "-failure");
       try {
         await page.screenshot({

@@ -276,6 +276,10 @@ function validateContract(contract) {
 function validateContractSemantics(contract) {
   assertContract(contract && typeof contract === "object" && !Array.isArray(contract), "Contract must be an object");
   assertContract(supportedEvidence.has(contract.evidence || "ultra"), "Unsupported evidence tier");
+  if (contract.screenshot?.target !== undefined) {
+    validateTarget(contract.screenshot.target, "screenshot.target");
+    assertContract(contract.screenshot.fullPage !== true, "screenshot.target and fullPage:true are mutually exclusive");
+  }
   if (contract.url !== undefined) assertContract(typeof contract.url === "string" && contract.url.length > 0, "url must be a non-empty string");
   if (contract.waitUntil !== undefined) assertContract(supportedWaitUntil.has(contract.waitUntil), "Unsupported waitUntil value");
   if (contract.timeoutMs !== undefined) {
@@ -563,6 +567,14 @@ class FlowRuntime {
     this.page = page;
     this.onPage = onPage;
     this.defaultTimeoutMs = defaultTimeoutMs;
+  }
+
+  async screenshot(options = {}, timeout) {
+    const { target, fullPage, path } = options;
+    const captureOptions = { ...(path ? { path } : {}), timeout };
+    return target
+      ? this.locate(target).screenshot(captureOptions)
+      : this.page.screenshot({ ...captureOptions, fullPage: Boolean(fullPage) });
   }
 
   async switchToPage(page) {
@@ -1333,7 +1345,7 @@ const contractSchema = {
       items: { type: "string" },
     },
     reset: { type: "boolean", description: "Discard browser, context, page, cookies, and storage before this run. Route changes do not require reset." },
-    screenshot: { type: "object", properties: { fullPage: { type: "boolean" }, path: { type: "string" } }, additionalProperties: false },
+    screenshot: { type: "object", properties: { target: targetSchema, fullPage: { type: "boolean" }, path: { type: "string" } }, additionalProperties: false },
   },
   additionalProperties: false,
 };

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 — 2026-09-24
+
+- Simplify the Skill around purpose-sized evidence and continuation conventions; move recovery
+  details into an on-demand reference.
+- Add optional `screenshot.target` using existing scoped/frame locators, shared by MCP and driver.
+  Missing targets fail directly without replacing local evidence with a page screenshot.
+- Preserve default viewport capture, explicit full-page capture, and call-scoped mock lifetimes.
+
 ## 1.4.1 — 2026-09-17
 
 - Distinguish code editor containers from ordinary multiline fields and omit their internal

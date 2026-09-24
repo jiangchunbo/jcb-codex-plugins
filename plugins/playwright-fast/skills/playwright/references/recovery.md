@@ -1,0 +1,17 @@
+# Targeted recovery
+
+Inspect `ok`, `failureKind`, and the failing phase. Fix all `contractErrors` together and rerun the
+minimal contract; invalid contracts execute no browser actions or screenshots. A syntax/parameter
+failure needs correction, not a diagnostic browser call. For locator failures, inspect the returned `failureObservation` first (a unique visible dialog is prioritized); it is a bounded, best-effort
+read of the current top-level page and may differ from an iframe failure scope. Preserve the page.
+For unresolved locator/assertion failures, make one targeted scoped read with `ultra`; use `diag` only when visual evidence or its
+extra diagnostics are needed. Multiple matches require a more precise locator, not a longer timeout.
+Omit `url` during current-page diagnosis; repeat mock rules only if navigating or fetching again.
+
+A `page`/health failure after a click does not establish that the business action failed. Inspect
+the resulting state or receipt before deciding what completed; never automatically replay a save,
+submit, login, or other mutation to repair diagnostics or missing response capture. Treat accompanying
+`requestFailures` as candidate causes until the data flow connects them to the missing target.
+Do not reset a working context to improve networking. When reset is necessary immediately before
+another flow, use `reset:true` on that next `run`.
+
