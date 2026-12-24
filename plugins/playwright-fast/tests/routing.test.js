@@ -248,7 +248,7 @@ test('browser business errors do not affect routing and transport failure only s
 });
 
 test('real Chromium preserves cookies and storage while a newly faster route stays deferred', async () => {
-  const { resolveRuntime } = require('../scripts/resolve-runtime');
+  const { resolveRuntime } = require('./fixture-runtime');
   const spec = resolveRuntime({ root: path.resolve(__dirname, '..') });
   const { chromium } = require(path.join(spec.nodeModules, 'playwright'));
   const directory = await temp(); const proxy = await proxyServer(); let requests = 0;
@@ -433,7 +433,7 @@ test('PAC classifies WS by scheme even on the same port and is absent without ro
 });
 
 test('Chromium PAC keeps WS and WSS proxies separate, preserves frames/cookies, and never replays rejected upgrades', async () => {
-  const { resolveRuntime } = require('../scripts/resolve-runtime'); const { execFileSync } = require('node:child_process');
+  const { resolveRuntime } = require('./fixture-runtime'); const { execFileSync } = require('node:child_process');
   const crypto = require('node:crypto'); const runtime = resolveRuntime();
   const { chromium } = require(path.join(runtime.nodeModules, 'playwright'));
   const { wsServer } = require(path.join(runtime.nodeModules, 'playwright-core/lib/utilsBundle.js'));

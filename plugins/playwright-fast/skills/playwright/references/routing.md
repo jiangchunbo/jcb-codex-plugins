@@ -1,7 +1,6 @@
 # Local adaptive browser routing
 
-The persistent MCP runtime alone owns this feature; CLI and JSONL fallbacks retain their existing
-network behavior. `PLAYWRIGHT_FAST_ROUTING=auto` is the default. `off` skips the relay and restores
+The persistent MCP runtime owns this feature. `PLAYWRIGHT_FAST_ROUTING=auto` is the default. `off` skips the relay and restores
 the previous Chromium launch configuration. Environment changes require restarting the MCP process.
 
 ## Inherited configuration

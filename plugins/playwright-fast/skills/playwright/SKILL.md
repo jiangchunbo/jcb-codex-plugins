@@ -1,6 +1,6 @@
 ---
 name: playwright
-description: Automate a real browser for navigation, form interactions, screenshots, data extraction, UI-flow debugging, frontend smoke tests, rendered visual QA, and responsive checks. Use for requests involving Playwright, playwright-cli, browser automation, browser screenshots, or interactive frontend validation. Prefer the persistent playwright-fast MCP and keep fallback runtimes on demand.
+description: Automate a real browser for navigation, form interactions, screenshots, data extraction, UI-flow debugging, frontend smoke tests, rendered visual QA, and responsive checks. Use for requests involving Playwright, playwright-cli, browser automation, browser screenshots, or interactive frontend validation. Use the persistent Windows Chrome MCP from WSL.
 ---
 
 # Playwright
@@ -9,6 +9,21 @@ Prefer conventions over repeated checks. Reuse the current page, perform known a
 collect the evidence needed for the task, and stop when it supports the conclusion.
 Use the persistent `playwright-fast` MCP `run` directly; no preliminary `status` is needed.
 Continue in the same executing agent after the first browser call.
+
+## Live viewing and handback on WSL
+
+The MCP launches headless Windows Chrome. Share the returned monitorUrl when the user wants
+to watch or take control. The first active server uses http://127.0.0.1:17441 and a dedicated
+persistent profile. Concurrent servers use their own URLs and temporary contexts.
+Use status to recover a running session's URL. The viewer starts read-only.
+On human takeover stop issuing actions. A disconnected controller can reopen the link,
+take control again and explicitly hand back. After handback inspect the current state before
+continuing. Never replay a partially completed batch. Reset switches this server to temporary
+storage without deleting saved profile data.
+
+For an authorized MCP upgrade, when the current browser is idle and the task is finished,
+close it gracefully with reset(warm=false) before reloading the server. This lets Chrome
+flush pending persistent cookies. Never interrupt a manual session or discard unsaved work.
 
 ## Normal path
 
@@ -71,6 +86,5 @@ Report the observed result and meaningful limitations. Stop once the requested c
 - Log/table extraction and large outputs: [bounded-reads.md](references/bounded-reads.md).
 - Reading or modifying code editors: [editors.md](references/editors.md).
 - Network/proxy questions: [routing.md](references/routing.md).
-- Missing MCP capability: [fallbacks.md](references/fallbacks.md).
 - Independent browser verification alongside useful non-browser work:
   [execution-agent.md](references/execution-agent.md), before delegating.

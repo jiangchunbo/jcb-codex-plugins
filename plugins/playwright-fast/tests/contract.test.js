@@ -378,15 +378,14 @@ function lineClient(command, args, cwd) {
   return { child, waitFor, write, stop };
 }
 
-test("bundles the MCP and JSONL entrypoints used by the Playwright skill", () => {
+test("bundles the MCP entrypoint used by the Playwright skill", () => {
   const skillsDir = path.join(pluginDir, "skills");
   const skillDir = path.join(skillsDir, "playwright");
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, ".codex-plugin", "plugin.json"), "utf8"));
 
   assert.equal(manifest.mcpServers, "./.mcp.json");
   assert.equal(fs.existsSync(path.join(skillDir, "SKILL.md")), true);
-  assert.equal(fs.existsSync(path.join(skillDir, "references", "fallbacks.md")), true);
-  assert.equal(fs.existsSync(path.join(skillDir, "scripts", "playwright_driver.sh")), true);
+  assert.equal(fs.existsSync(path.join(pluginDir, "scripts", "start.sh")), true);
 });
 
 test("schema exposes scoped targets and validates new operations", () => {
@@ -730,10 +729,10 @@ test("MCP entrypoint runs scoped popup, response, frame, goto, and evaluate flow
     const status = JSON.parse((await client.waitFor((message) => message.id === 7)).result.content[0].text);
     assert.equal(status.version, manifest.version);
     assert.equal(status.playwrightVersion, runtimeSpec.playwrightVersion);
-    assert.equal(status.chromiumRevision, runtimeSpec.chromiumRevision);
-    assert.equal(status.chromiumVersion, runtimeSpec.chromiumVersion);
-    assert.equal(status.browserSource, "playwright-managed");
-    assert.equal(fs.existsSync(status.browserExecutablePath), true);
+    assert.equal(status.browserSource, "windows-chrome");
+    assert.match(status.chromiumVersion, /^\d+\./);
+    assert.match(status.browserExecutablePath, /chrome\.exe$/i);
+    assert.match(status.monitorUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.deepEqual(status.viewport, DEFAULT_VIEWPORT);
     client.write({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "run", arguments: ergonomicContract("mcp-ergonomic") } });
     const ergonomic = JSON.parse((await client.waitFor((message) => message.id === 8)).result.content[0].text);
@@ -779,34 +778,6 @@ test("MCP entrypoint runs scoped popup, response, frame, goto, and evaluate flow
     ]);
   } finally {
     await client.stop();
-  }
-});
-
-test("JSONL fallback starts, runs a compact flow, and keeps artifact paths unique", { timeout: 20_000 }, async () => {
-  const script = "skills/playwright/scripts/playwright_driver.sh";
-  const client = lineClient("bash", [script], pluginDir);
-  const screenshotPaths = [];
-  try {
-    await client.waitFor((message) => message.type === "ready");
-    client.write({ id: "jsonl-smoke", steps: [{ op: "setContent", html: "<main>JSONL ready</main>" }, { op: "readText", target: { css: "main" }, as: "text" }] });
-    const result = await client.waitFor((message) => message.type === "result" && message.id === "jsonl-smoke");
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(result.outputs.text, "JSONL ready");
-    client.write({ id: "repeat-shot", steps: [{ op: "setContent", html: "<main>one</main>" }], evidence: "visual" });
-    const firstShot = await client.waitFor((message) => message.type === "result" && message.id === "repeat-shot" && message.screenshot);
-    screenshotPaths.push(firstShot.screenshot);
-    client.write({ id: "repeat-shot", steps: [{ op: "setContent", html: "<main>two</main>" }], evidence: "visual" });
-    const secondShot = await client.waitFor((message) => message.type === "result" && message.id === "repeat-shot" && message.screenshot && message.screenshot !== firstShot.screenshot, 5000);
-    screenshotPaths.push(secondShot.screenshot);
-    assert.notEqual(firstShot.screenshot, secondShot.screenshot);
-    assert(screenshotPaths.every((screenshotPath) => fs.existsSync(screenshotPath)));
-    client.write({ command: "close" });
-    await client.waitFor((message) => message.type === "closed");
-  } finally {
-    await client.stop();
-    for (const screenshotPath of screenshotPaths) fs.rmSync(screenshotPath, { force: true });
-    const artifactDirs = [...new Set(screenshotPaths.map((screenshotPath) => path.dirname(screenshotPath)))];
-    for (const artifactDir of artifactDirs) fs.rmdirSync(artifactDir);
   }
 });
 
@@ -857,94 +828,86 @@ test("MCP failure reports step progress and classifies a missing popup as page",
 });
 
 
-for (const mode of ["mcp", "driver"]) {
-  test(`${mode} captures purpose-sized evidence and preserves screenshot contracts`, { timeout: 40000 }, async () => {
-    const directory = fs.mkdtempSync('/tmp/playwright-local-evidence-');
-    const client = lineClient('bash', [mode === 'mcp' ? 'scripts/start.sh' : 'skills/playwright/scripts/playwright_driver.sh'], pluginDir);
-    let sequence = 100;
-    const run = async contract => {
-      const id = ++sequence;
-      if (mode === 'mcp') {
-        client.write({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'run', arguments: contract } });
-        const message = await client.waitFor(m => m.id === id);
-        const content = message.result.content;
-        return { result: JSON.parse(content.find(c => c.type === 'text').text), image: content.find(c => c.type === 'image') };
-      }
-      client.write({ ...contract, id: String(id) });
-      return { result: await client.waitFor(m => m.type === 'result' && m.id === String(id)) };
-    };
-    const html = `<!doctype html><style>
-      body { margin:0; min-height:1200px; font:16px sans-serif }
-      #field { box-sizing:border-box; width:320px; height:140px; padding:16px; background:#eef2ff }
-      label,input { display:block } input { border:2px solid #999; outline:none }
-      input:focus { border-color:#6435c9 } #error { color:#b00020; margin-top:8px }
-    </style><section id="field"><label for="name">Name</label><input id="name">
-    <div id="error" hidden>Name is required</div></section>
-    <button id="validate" onclick="document.querySelector('#error').hidden=false">Validate</button>
-    <button id="add" onclick="document.querySelector('#count').textContent=Number(document.querySelector('#count').textContent)+1">Add</button>
-    <output id="count">0</output>`;
-    const dimensions = file => {
-      const png = fs.readFileSync(file);
-      return [png.readUInt32BE(16), png.readUInt32BE(20)];
-    };
-    try {
-      if (mode === 'mcp') {
-        client.write({ jsonrpc:'2.0', id:1, method:'initialize', params:{protocolVersion:'2025-06-18'} });
-        await client.waitFor(m => m.id === 1);
-      } else await client.waitFor(m => m.type === 'ready');
-      const metrics = [];
-      for (const purpose of ['error', 'focus', 'count']) {
-        for (const short of [false, true]) {
-          const shot = path.join(directory, `${purpose}-${short}.png`);
-          const action = purpose === 'error' ? { op:'click', target:{css:'#validate'} }
-            : purpose === 'focus' ? { op:'focus', target:{label:'Name'} }
-            : { op:'click', target:{css:'#add'} };
-          const steps = [{op:'setContent', html}, action];
-          if (!short) steps.push({op:'observe', as:'page'});
-          if (purpose === 'count') steps.push({op:'readText', target:{css:'#count'}, as:'count'});
-          const visual = purpose !== 'count' || !short;
-          const response = await run({viewport:{width:640,height:480}, steps,
-            ...(purpose === 'error' ? {expect:[{target:{css:'#error'},state:'visible'}]} : {}),
-            evidence:visual ? 'visual' : 'ultra',
-            ...(visual ? {screenshot:{path:shot, ...(short ? {target:{css:'#field'}} : {fullPage:true})}} : {})});
-          assert.equal(response.result.ok, true, JSON.stringify(response.result));
-          if (purpose === 'count') assert.equal(response.result.outputs.count, '1');
-          if (visual) {
-            assert.deepEqual(dimensions(shot), short ? [320,140] : [640,1200]);
-            if (mode === 'mcp') assert.deepEqual(Buffer.from(response.image.data, 'base64'), fs.readFileSync(shot));
-          }
-          else assert.equal(response.image, undefined);
-          if (short) assert.equal(response.result.outputs.page, undefined);
-          metrics.push({purpose,short,calls:1,retries:0,outputChars:JSON.stringify(response.result.outputs).length,
-            screenshot:visual ? dimensions(shot) : null});
+test(`MCP captures purpose-sized evidence and preserves screenshot contracts`, { timeout: 40000 }, async () => {
+  const directory = fs.mkdtempSync('/tmp/playwright-local-evidence-');
+  const client = lineClient('bash', ['scripts/start.sh'], pluginDir);
+  let sequence = 100;
+  const run = async contract => {
+    const id = ++sequence;
+    client.write({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'run', arguments: contract } });
+    const message = await client.waitFor(m => m.id === id);
+    const content = message.result.content;
+    return { result: JSON.parse(content.find(c => c.type === 'text').text), image: content.find(c => c.type === 'image') };
+  };
+  const html = `<!doctype html><style>
+    body { margin:0; min-height:1200px; font:16px sans-serif }
+    #field { box-sizing:border-box; width:320px; height:140px; padding:16px; background:#eef2ff }
+    label,input { display:block } input { border:2px solid #999; outline:none }
+    input:focus { border-color:#6435c9 } #error { color:#b00020; margin-top:8px }
+  </style><section id="field"><label for="name">Name</label><input id="name">
+  <div id="error" hidden>Name is required</div></section>
+  <button id="validate" onclick="document.querySelector('#error').hidden=false">Validate</button>
+  <button id="add" onclick="document.querySelector('#count').textContent=Number(document.querySelector('#count').textContent)+1">Add</button>
+  <output id="count">0</output>`;
+  const dimensions = file => {
+    const png = fs.readFileSync(file);
+    return [png.readUInt32BE(16), png.readUInt32BE(20)];
+  };
+  try {
+    client.write({ jsonrpc:'2.0', id:1, method:'initialize', params:{protocolVersion:'2025-06-18'} });
+    await client.waitFor(m => m.id === 1);
+    const metrics = [];
+    for (const purpose of ['error', 'focus', 'count']) {
+      for (const short of [false, true]) {
+        const shot = path.join(directory, `${purpose}-${short}.png`);
+        const action = purpose === 'error' ? { op:'click', target:{css:'#validate'} }
+          : purpose === 'focus' ? { op:'focus', target:{label:'Name'} }
+          : { op:'click', target:{css:'#add'} };
+        const steps = [{op:'setContent', html}, action];
+        if (!short) steps.push({op:'observe', as:'page'});
+        if (purpose === 'count') steps.push({op:'readText', target:{css:'#count'}, as:'count'});
+        const visual = purpose !== 'count' || !short;
+        const response = await run({viewport:{width:640,height:480}, steps,
+          ...(purpose === 'error' ? {expect:[{target:{css:'#error'},state:'visible'}]} : {}),
+          evidence:visual ? 'visual' : 'ultra',
+          ...(visual ? {screenshot:{path:shot, ...(short ? {target:{css:'#field'}} : {fullPage:true})}} : {})});
+        assert.equal(response.result.ok, true, JSON.stringify(response.result));
+        if (purpose === 'count') assert.equal(response.result.outputs.count, '1');
+        if (visual) {
+          assert.deepEqual(dimensions(shot), short ? [320,140] : [640,1200]);
+          assert.deepEqual(Buffer.from(response.image.data, 'base64'), fs.readFileSync(shot));
         }
+        else assert.equal(response.image, undefined);
+        if (short) assert.equal(response.result.outputs.page, undefined);
+        metrics.push({purpose,short,calls:1,retries:0,outputChars:JSON.stringify(response.result.outputs).length,
+          screenshot:visual ? dimensions(shot) : null});
       }
-      const viewportPath = path.join(directory,'viewport.png');
-      assert.equal((await run({evidence:'visual',screenshot:{path:viewportPath}})).result.ok,true);
-      assert.deepEqual(dimensions(viewportPath),[640,480]);
-      const framePath = path.join(directory,'frame.png');
-      const framed = await run({steps:[{op:'setContent',html:`<iframe srcdoc="<section><div id='box' style='width:90px;height:40px;background:red'></div></section>"></iframe>`}],
-        evidence:'visual',screenshot:{path:framePath,target:{frame:{css:'iframe'},within:{css:'section'},css:'#box'}}});
-      assert.equal(framed.result.ok,true,JSON.stringify(framed.result));
-      assert.deepEqual(dimensions(framePath),[90,40]);
-      for (const invalid of [false,true]) {
-        const absentPath = path.join(directory,`absent-${invalid}.png`);
-        const response = await run({evidence:'visual',screenshot:{path:absentPath,target:{css:'#absent'},...(invalid ? {fullPage:true} : {})}});
-        assert.equal(response.result.ok,false);
-        assert.equal(response.result.failureKind,invalid ? 'contract':'locator');
-        assert.equal(response.result.phase,invalid ? 'contract':'screenshot');
-        assert.equal(response.image,undefined);
-        assert.equal(response.result.screenshot,undefined);
-        assert.equal(fs.existsSync(absentPath),false);
-      }
-      const earlierPath=path.join(directory,'earlier.png');
-      const earlier=await run({steps:[{op:'click',target:{css:'#absent'},timeoutMs:50}],evidence:'visual',screenshot:{path:earlierPath,target:{css:'#absent'}}});
-      assert.equal(earlier.result.phase,'step:0:click');
-      assert.equal(fs.existsSync(earlierPath),true);
-      console.log('LOCAL_EVIDENCE '+JSON.stringify({mode,directory,metrics}));
-    } finally {
-      await client.stop();
-      if (!process.env.PLAYWRIGHT_KEEP_EVIDENCE) fs.rmSync(directory, { recursive: true, force: true });
     }
-  });
-}
+    const viewportPath = path.join(directory,'viewport.png');
+    assert.equal((await run({evidence:'visual',screenshot:{path:viewportPath}})).result.ok,true);
+    assert.deepEqual(dimensions(viewportPath),[640,480]);
+    const framePath = path.join(directory,'frame.png');
+    const framed = await run({steps:[{op:'setContent',html:`<iframe srcdoc="<section><div id='box' style='width:90px;height:40px;background:red'></div></section>"></iframe>`}],
+      evidence:'visual',screenshot:{path:framePath,target:{frame:{css:'iframe'},within:{css:'section'},css:'#box'}}});
+    assert.equal(framed.result.ok,true,JSON.stringify(framed.result));
+    assert.deepEqual(dimensions(framePath),[90,40]);
+    for (const invalid of [false,true]) {
+      const absentPath = path.join(directory,`absent-${invalid}.png`);
+      const response = await run({evidence:'visual',screenshot:{path:absentPath,target:{css:'#absent'},...(invalid ? {fullPage:true} : {})}});
+      assert.equal(response.result.ok,false);
+      assert.equal(response.result.failureKind,invalid ? 'contract':'locator');
+      assert.equal(response.result.phase,invalid ? 'contract':'screenshot');
+      assert.equal(response.image,undefined);
+      assert.equal(response.result.screenshot,undefined);
+      assert.equal(fs.existsSync(absentPath),false);
+    }
+    const earlierPath=path.join(directory,'earlier.png');
+    const earlier=await run({steps:[{op:'click',target:{css:'#absent'},timeoutMs:50}],evidence:'visual',screenshot:{path:earlierPath,target:{css:'#absent'}}});
+    assert.equal(earlier.result.phase,'step:0:click');
+    assert.equal(fs.existsSync(earlierPath),true);
+    console.log('LOCAL_EVIDENCE '+JSON.stringify({mode:'mcp',directory,metrics}));
+  } finally {
+    await client.stop();
+    if (!process.env.PLAYWRIGHT_KEEP_EVIDENCE) fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

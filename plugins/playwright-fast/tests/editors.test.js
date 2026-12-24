@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
 const path = require('node:path');
-const { resolveRuntime } = require('../scripts/resolve-runtime');
+const { resolveRuntime } = require('./fixture-runtime');
 const { editorOperation } = require('../shared/editors');
 let browser, page;
 before(async () => {

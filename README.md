@@ -15,9 +15,27 @@ Public Codex marketplace and skill source repository for reusable development to
 Prerequisites:
 
 - `codex` CLI
-- Node.js and npm
+- WSL with Node.js and npm, plus Windows Node.js and Chrome under Program Files
 - `python3`
 - Git access to `github.com/jiangchunbo/jcb-codex-plugins`
+
+### Playwright Fast only
+
+From a checkout of this repository, prepare the pinned library and install the plugin
+without linking any standalone skills. For a new marketplace registration, run
+
+```bash
+bash plugins/playwright-fast/scripts/install-runtime.sh
+codex plugin marketplace add https://github.com/jiangchunbo/jcb-codex-plugins.git --ref main
+codex plugin add playwright-fast@jcb-codex-plugins
+```
+
+For an existing registration, replace the marketplace add command with
+`codex plugin marketplace upgrade jcb-codex-plugins`. The marketplace package
+requires the pinned runtime on first use. The runtime installer can be skipped
+if that version is already installed.
+
+### Full repository setup
 
 Clone this repository and run:
 
@@ -28,29 +46,27 @@ Clone this repository and run:
 Then start a new Codex task. The installation provides:
 
 - `playwright-fast`: persistent Playwright MCP with visible nested contracts, forgiving common action syntax, SPA-aware navigation, scoped locators, response capture, and compact evidence
-- a pinned Playwright and Chromium runtime under `~/.codex/runtimes/playwright-fast/`, installed before the plugin is updated
-- `playwright`: MCP-first real-browser workflow with on-demand JSONL, repository-runner, REPL, and CLI fallbacks
+- a pinned Playwright library under `~/.codex/runtimes/playwright-fast/`, installed before the plugin is updated
+- `playwright`: WSL MCP using headless Windows Chrome with optional live viewing and manual control
 - standalone JCB skills from `skills/*`, linked into `~/.codex/skills` when the destination is absent or already a symlink
 
 ## Update
 
 Run `./install.sh` again. It refreshes the marketplace snapshot and reinstalls the current plugin version.
 
-The installer reuses a matching browser runtime and does not download it again. To use a system
-browser explicitly, set `PLAYWRIGHT_EXECUTABLE_PATH` to an executable Chrome or Chromium path;
-the Playwright library version remains pinned.
+The runtime installer reuses the Playwright package. Windows Chrome is required.
+The dedicated profile stays under `%LOCALAPPDATA%/PlaywrightFast/Chrome`. The plugin sweeps
+expired output files and abandoned temporary sessions at startup and hourly after 24 hours.
+The first active session serves its viewer at http://127.0.0.1:17441. Use the monitor URL
+returned by the tool for concurrent sessions.
 
 The repository marketplace is declared in `.agents/plugins/marketplace.json`; plugin sources are under `plugins/`, and standalone skill sources are under `skills/`.
 
-## Playwright Fast 1.2.0
+## Playwright Fast 3.0.1
 
-This release adds local adaptive routing using inherited HTTP/HTTPS proxy settings, WS/WSS-aware
-Chromium PAC routing, and context-owned HTTP connection pools. Without a supported inherited proxy,
-browser traffic stays direct and no relay or probes start. Delayed connection competition remains
-experimental and off by default. Neither system proxy nor model API routing is changed.
+Use the monitor URL to watch, take control, or hand the browser back to the agent.
+The MCP runs headless Windows Chrome from WSL. It does not install a Linux browser.
 
-The bundled skill also incorporates the retained GPT-5.5/Luna speed evaluations, preferring Luna
-low for eligible routine delegated browser work and medium for complex multi-stage flows.
 See the [release notes](plugins/playwright-fast/CHANGELOG.md),
 [routing guide](plugins/playwright-fast/skills/playwright/references/routing.md), and
 [verification results](plugins/playwright-fast/evals/ROUTING-FIXES.md).

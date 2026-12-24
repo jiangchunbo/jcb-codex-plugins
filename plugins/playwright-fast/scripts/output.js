@@ -5,7 +5,7 @@ const path = require("node:path");
 const OUTPUT_LIMIT = 16000;
 const PREVIEW_LIMIT = 12000;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
-const lastCleanup = new Map();
+
 const MARKER = "… [truncated; full value in outputArtifact]";
 
 // Bound serialized size (including escaped newlines/quotes), while retaining
@@ -47,20 +47,23 @@ function preview(value, budget, depth = 0) {
 
 // Only unlink this module's sole known file in an old, private, owned directory.
 // Never recurse, follow symlinks, or delete another plugin's temporary paths.
+function isPrivate(stat, mode) {
+  // Windows uses the private LocalAppData tree and inherited ACLs, not POSIX mode bits.
+  return process.platform === "win32" || ((stat.mode & 0o777) === mode && stat.uid === process.getuid());
+}
+
 async function cleanupExpiredOutputs(tempDir, io = fs, now = Date.now()) {
   for (const name of await io.readdir(tempDir)) {
     if (!/^playwright-fast-outputs-[a-zA-Z0-9]{6}$/.test(name)) continue;
     const directory = path.join(tempDir, name);
     try {
       const stat = await io.lstat(directory);
-      if (!stat.isDirectory() || (stat.mode & 0o777) !== 0o700 ||
-          (process.getuid && stat.uid !== process.getuid()) || now - stat.mtimeMs < RETENTION_MS) continue;
+      if (!stat.isDirectory() || !isPrivate(stat, 0o700) || now - stat.mtimeMs < RETENTION_MS) continue;
       const entries = await io.readdir(directory);
       if (entries.length !== 1 || entries[0] !== "outputs.json") continue;
       const file = path.join(directory, "outputs.json");
       const fileStat = await io.lstat(file);
-      if (!fileStat.isFile() || (fileStat.mode & 0o777) !== 0o600 ||
-          (process.getuid && fileStat.uid !== process.getuid()) || now - fileStat.mtimeMs < RETENTION_MS) continue;
+      if (!fileStat.isFile() || !isPrivate(fileStat, 0o600) || now - fileStat.mtimeMs < RETENTION_MS) continue;
       await io.unlink(file);
       await io.rmdir(directory);
     } catch { /* Busy or changed artifacts are retained. */ }
@@ -74,14 +77,9 @@ async function compactOutputs(result, { io = fs, tempDir = os.tmpdir() } = {}) {
   let directory;
   try {
     directory = await io.mkdtemp(path.join(tempDir, "playwright-fast-outputs-"));
-    await io.chmod(directory, 0o700);
+    if (process.platform !== "win32") await io.chmod(directory, 0o700);
     const artifactPath = path.join(directory, "outputs.json");
     await io.writeFile(artifactPath, serialized, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    const now = Date.now();
-    if (now - (lastCleanup.get(tempDir) || 0) > 60 * 60 * 1000) {
-      lastCleanup.set(tempDir, now);
-      await cleanupExpiredOutputs(tempDir, io, now).catch(() => {});
-    }
     return {
       ...result,
       outputs: preview(result.outputs, PREVIEW_LIMIT),
@@ -91,7 +89,7 @@ async function compactOutputs(result, { io = fs, tempDir = os.tmpdir() } = {}) {
         truncated: true,
         format: "json",
         retentionHours: 24,
-        note: "outputs is a bounded preview; read this local file for complete outputs. Array items and object fields may be omitted. The file contains only outputs, not the whole result. Older artifacts may be removed after 24 hours on a later large-output run.",
+        note: "outputs is a bounded preview; read this local file for complete outputs. Array items and object fields may be omitted. The file contains only outputs, not the whole result. Artifacts expire after 24 hours. Cleanup runs at startup and hourly.",
       },
     };
   } catch (error) {

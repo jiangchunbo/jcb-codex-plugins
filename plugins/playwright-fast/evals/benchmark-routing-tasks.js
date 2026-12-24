@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { Router, keyOf } = require('../scripts/routing');
-const { resolveRuntime } = require('../scripts/resolve-runtime');
+const { resolveRuntime } = require('../tests/fixture-runtime');
 const scenarios = {
   normal: { direct: 0, proxy: 0 },
   'direct-slow': { direct: 450, proxy: 10 },

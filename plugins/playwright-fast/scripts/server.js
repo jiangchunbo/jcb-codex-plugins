@@ -1,3 +1,4 @@
+const path = require("node:path");
 const fs = require("node:fs");
 const readline = require("node:readline");
 const { compactOutputs } = require("./output");
@@ -21,13 +22,16 @@ const {
 const SERVER_NAME = "playwright-fast";
 const { version: SERVER_VERSION } = require("../.codex-plugin/plugin.json");
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
-const PLAYWRIGHT_VERSION = process.env.PLAYWRIGHT_FAST_PLAYWRIGHT_VERSION;
-const CHROMIUM_REVISION = process.env.PLAYWRIGHT_FAST_CHROMIUM_REVISION;
-const CHROMIUM_VERSION = process.env.PLAYWRIGHT_FAST_CHROMIUM_VERSION;
+const { playwrightVersion: PLAYWRIGHT_VERSION } = require("../runtime.json");
 const BROWSER_EXECUTABLE_PATH = process.env.PLAYWRIGHT_FAST_BROWSER_EXECUTABLE_PATH;
-const BROWSER_SOURCE = process.env.PLAYWRIGHT_FAST_BROWSER_SOURCE;
-const INSTALL_COMMAND = process.env.PLAYWRIGHT_FAST_INSTALL_COMMAND;
 let chromium;
+let storage;
+
+function windowsPath(file) {
+  const drive = /^\/mnt\/([a-z])\//i.exec(file);
+  if (drive) return path.resolve(drive[1] + ":/", file.slice(7));
+  return file.startsWith("/") ? path.join(process.env.PLAYWRIGHT_FAST_ROOT, file.slice(1)) : file;
+}
 
 function positiveInteger(value, fallback) {
   const parsed = Number(value);
@@ -36,6 +40,7 @@ function positiveInteger(value, fallback) {
 
 class PersistentRuntime {
   constructor() {
+    this.isolated = false;
     this.ttlMs = positiveInteger(process.env.PLAYWRIGHT_FAST_TTL_MS, DEFAULT_TTL_MS);
     this.browser = null;
     this.context = null;
@@ -65,6 +70,7 @@ class PersistentRuntime {
     this.lastUsedAt = Date.now();
     if (this.expiryTimer) clearTimeout(this.expiryTimer);
     this.expiryTimer = setTimeout(() => {
+      if (this.monitor?.manual || this.monitor?.busy) return this.touch();
       this.dispose().catch((error) => {
         process.stderr.write(`${SERVER_NAME}: idle disposal failed: ${compactError(error)}\n`);
       });
@@ -77,6 +83,15 @@ class PersistentRuntime {
     page.setDefaultNavigationTimeout(this.defaultNavigationTimeoutMs);
     if (this.attachedPages.has(page)) return;
     this.attachedPages.add(page);
+    if (this.monitor) page.on("close", () => {
+      if (page !== this.page) return;
+      const previous = this.context?.pages().at(-1);
+      if (previous) return this.adoptPage(previous);
+      this.monitor.manual = false;
+      this.monitor.owner = null;
+      this.monitor.sync();
+      this.monitor.state();
+    });
     page.on("console", (message) => {
       if (message.type() === "error") this.consoleErrors.push(message.text());
     });
@@ -91,33 +106,45 @@ class PersistentRuntime {
   adoptPage(page) {
     this.page = page;
     this.attachPage(page);
+    this.monitor?.sync();
   }
 
   async createContext() {
-    this.context = await this.browser.newContext({
+    const options = {
       viewport: DEFAULT_VIEWPORT,
       reducedMotion: "reduce",
       serviceWorkers: "block",
-    });
-    this.adoptPage(await this.context.newPage());
+    };
+    const launch = { headless: true, executablePath: BROWSER_EXECUTABLE_PATH, args: ["--disk-cache-size=67108864", "--media-cache-size=16777216", ...this.routing.browserArgs()] };
+    if (this.monitor?.primary && !this.isolated) {
+      const profile = path.join(process.env.LOCALAPPDATA, "PlaywrightFast", "Chrome");
+      this.context = await chromium.launchPersistentContext(profile, { ...options, ...launch });
+      this.browser = this.context.browser();
+    } else {
+      this.browser = await chromium.launch(launch);
+      this.context = await this.browser.newContext(options);
+    }
+    this.adoptPage(this.context.pages()[0] || await this.context.newPage());
+    if (this.monitor) {
+      this.context.on("page", page => {
+        if (this.monitor.manual && !this.monitor.busy) this.adoptPage(page);
+      });
+    }
   }
 
   async launch() {
     await this.dispose();
     if (!chromium) ({ chromium } = require("playwright"));
-    if (!BROWSER_EXECUTABLE_PATH || !fs.existsSync(BROWSER_EXECUTABLE_PATH)) {
-      throw new Error([
-        `playwright-fast browser executable is unavailable for Playwright ${PLAYWRIGHT_VERSION}, Chromium revision ${CHROMIUM_REVISION} (${CHROMIUM_VERSION})`,
-        `Expected executable: ${BROWSER_EXECUTABLE_PATH || "not resolved"}`,
-        `Run: ${INSTALL_COMMAND || "the playwright-fast runtime installer"}`,
-      ].join("\n"));
-    }
     this.routing = new Router();
     try {
       await this.routing.start();
-      this.browser = await chromium.launch({ headless: true, executablePath: BROWSER_EXECUTABLE_PATH,
-        args: this.routing.browserArgs(),
-      });
+      if (!this.monitor) {
+        const { Monitor } = require("./monitor");
+        const monitor = new Monitor(this);
+        await monitor.start();
+        this.monitor = monitor;
+      }
+      storage.beginSession();
       await this.createContext();
     } catch (error) { await this.dispose(); throw error; }
     this.startedAt = Date.now();
@@ -144,9 +171,11 @@ class PersistentRuntime {
     this.browser = null;
     this.context = null;
     this.page = null;
+    this.monitor?.sync();
     this.startedAt = null;
     this.lastUsedAt = null;
-    if (browser) await browser.close().catch(() => {});
+    if (browser) await browser.close();
+    storage.endSession();
     if (this.routing) {
       await this.routing.close();
       this.lastRoutingStatus = this.routing.status();
@@ -164,6 +193,7 @@ class PersistentRuntime {
       this.lastRoutingStatus = router.status();
       await router.close();
     }
+    this.isolated = true;
     this.resets += 1;
     if (warm) await this.ensure();
     return { ...(await this.status()), elapsedMs: Math.round(performance.now() - started) };
@@ -182,14 +212,21 @@ class PersistentRuntime {
       viewport: warm ? this.page.viewportSize() : null,
       version: SERVER_VERSION,
       playwrightVersion: PLAYWRIGHT_VERSION,
-      chromiumRevision: CHROMIUM_REVISION,
-      chromiumVersion: CHROMIUM_VERSION,
-      browserSource: BROWSER_SOURCE,
+      chromiumVersion: this.browser?.version(),
+      monitorUrl: this.monitor?.url,
+      manual: this.monitor?.manual,
+      viewers: this.monitor?.clients.size,
+      persistentProfile: !!this.monitor?.primary && !this.isolated,
+      browserSource: "windows-chrome",
       browserExecutablePath: BROWSER_EXECUTABLE_PATH,
       launches: this.launches,
       resets: this.resets,
       runs: this.runs,
     };
+  }
+
+  checkControl() {
+    if (this.monitor?.manual) throw new Error("Human control active. Stop and wait for handback. Do not replay completed steps. " + this.monitor.url);
   }
 
   async run(contract) {
@@ -213,7 +250,17 @@ class PersistentRuntime {
 
     try {
       validateContract(contract);
+      for (const step of contract.steps || []) {
+        if (step.op !== "setInputFiles") continue;
+        const key = step.files ? "files" : "paths";
+        step[key] = step[key].map(windowsPath);
+      }
+      if (contract.screenshot?.path) contract.screenshot.path = windowsPath(contract.screenshot.path);
       coldStarted = contract.reset ? (await this.reset(true), true) : await this.ensure();
+      if (this.monitor) {
+        this.monitor.busy = true;
+        this.monitor.state();
+      }
       await this.routing?.refreshNetwork();
       this.defaultTimeoutMs = positiveInteger(contract.timeoutMs, DEFAULT_TIMEOUT_MS);
       this.defaultNavigationTimeoutMs = positiveInteger(contract.navigationTimeoutMs, DEFAULT_NAVIGATION_TIMEOUT_MS);
@@ -247,6 +294,7 @@ class PersistentRuntime {
           }
         }, contract.localStorage);
       }
+      this.checkControl();
       if (contract.url) {
         phase = "navigation";
         const navigationStarted = performance.now();
@@ -265,6 +313,7 @@ class PersistentRuntime {
       }
       for (const [index, step] of (contract.steps || []).entries()) {
         phase = `step:${index}:${step.op}`;
+        this.checkControl();
         const stepStarted = performance.now();
         try {
           const stepMetadata = await flow.runStep(step, outputs);
@@ -279,6 +328,7 @@ class PersistentRuntime {
           throw error;
         }
       }
+      this.checkControl();
       for (const [index, expectation] of (contract.expect || []).entries()) {
         phase = `expect:${index}`;
         observations.push(await flow.checkExpectation(expectation));
@@ -302,6 +352,7 @@ class PersistentRuntime {
           ok: !healthFailure,
           id: String(contract.id || "flow").slice(0, 80),
           runtime: runtimeLabel(),
+          monitorUrl: this.monitor?.url,
           ...(evidence === "diag" ? { routing: this.routing?.status() } : {}),
           ...(this.routing?.config.warnings.length ? { routingWarnings: this.routing.config.warnings } : {}),
           elapsedMs: Math.round(performance.now() - started),
@@ -320,12 +371,12 @@ class PersistentRuntime {
       };
     } catch (error) {
       const localScreenshotFailure = phase === "screenshot" && contract?.screenshot?.target;
-      const failureKind = localScreenshotFailure ? "locator" : classifyFailure(error, phase);
+      const failureKind = this.monitor?.manual ? "manual" : localScreenshotFailure ? "locator" : classifyFailure(error, phase);
       let failureObservation;
       if (!localScreenshotFailure && failureKind === "locator" && this.page && !this.page.isClosed()) {
         try { failureObservation = await observe(this.page.locator("body"), { maxChars: 2500, timeoutMs: 500, preferDialog: true }); } catch {}
       }
-      if (!localScreenshotFailure && failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !image && this.page && !this.page.isClosed()) {
+      if (!this.monitor?.manual && !localScreenshotFailure && failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !image && this.page && !this.page.isClosed()) {
         try {
           image = await this.page.screenshot({
             ...(contract?.screenshot?.path ? { path: contract.screenshot.path } : {}),
@@ -340,6 +391,7 @@ class PersistentRuntime {
           ok: false,
           id: String(contract?.id || "flow").slice(0, 80),
           runtime: runtimeLabel(),
+          monitorUrl: this.monitor?.url,
           ...(evidence === "diag" ? { routing: this.routing?.status() } : {}),
           ...(this.routing?.config.warnings.length ? { routingWarnings: this.routing.config.warnings } : {}),
           phase,
@@ -350,7 +402,7 @@ class PersistentRuntime {
           viewport: this.page?.viewportSize() || null,
           error: compactError(error),
           ...(error.issues ? { contractErrors: error.issues } : {}),
-          nextAction: suggestedNextAction(failureKind),
+          nextAction: failureKind === "manual" ? "Wait for handback and inspect the current page before continuing." : suggestedNextAction(failureKind),
           ...(stepResults.length > 0 ? { stepResults } : {}),
           ...(Object.keys(outputs).length > 0 ? { outputs } : {}),
           ...(observations.length > 0 ? { observations } : {}),
@@ -366,6 +418,10 @@ class PersistentRuntime {
       responseCapture?.dispose();
       if (routeHandler && this.context) await this.context.unroute("**/*", routeHandler).catch(() => {});
       if (this.isWarm()) this.touch();
+      if (this.monitor) {
+        this.monitor.busy = false;
+        this.monitor.state();
+      }
     }
   }
 }
@@ -407,9 +463,14 @@ function fail(id, code, message) {
 }
 
 async function callTool(name, args) {
+  if (name !== "status") runtime.checkControl();
   if (name === "run") {
     const { result, image } = await runtime.run(args || {});
-    const content = [{ type: "text", text: JSON.stringify(await compactOutputs(result)) }];
+    const compact = await compactOutputs(result, { tempDir: storage?.outputs });
+    if (compact.outputArtifact?.path) {
+      compact.outputArtifact.path = compact.outputArtifact.path.replace(/^([a-z]):/i, (_, drive) => "/mnt/" + drive.toLowerCase()).replaceAll("\\", "/");
+    }
+    const content = [{ type: "text", text: JSON.stringify(compact) }];
     if (image) content.push({ type: "image", data: image.toString("base64"), mimeType: "image/png" });
     const toolExecutionFailed = !result.ok && ["contract", "runtime"].includes(result.failureKind);
     return { content, isError: toolExecutionFailed };
@@ -439,11 +500,7 @@ async function handle(message) {
   }
   if (method === "tools/list") {
     respond(id, { tools });
-    setImmediate(() => {
-      runtime.ensure().catch((error) => {
-        process.stderr.write(`${SERVER_NAME}: prewarm failed: ${compactError(error)}\n`);
-      });
-    });
+    setImmediate(() => { ({ chromium } = require("playwright")); });
     return;
   }
   if (method === "tools/call") {
@@ -458,6 +515,14 @@ async function handle(message) {
   fail(id, -32601, `Method not found: ${method}`);
 }
 
+if (process.platform !== "win32" || !fs.existsSync(BROWSER_EXECUTABLE_PATH)) {
+  throw new Error("Start the Windows Chrome MCP via scripts/start.sh");
+}
+if (require("playwright/package.json").version !== PLAYWRIGHT_VERSION) {
+  throw new Error("Run scripts/install-runtime.sh to restore the pinned Playwright library");
+}
+if (process.argv[2] === "--check") process.exit(0);
+storage = require("./storage").prepareStorage();
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 let queue = Promise.resolve();
 input.on("line", (line) => {

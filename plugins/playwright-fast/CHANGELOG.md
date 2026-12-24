@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.0.1
+
+- Allocate scratch space only for running browsers, report shutdown errors, and document
+  closing Chrome before a planned hot reload to flush recent persistent cookies.
+
+## 3.0.0
+
+- Run only Windows Chrome via the WSL MCP. Remove the bundled CLI, JSONL and REPL launchers.
+- Keep the existing dedicated Chrome profile. Request 64 MiB disk and 16 MiB media caches.
+- Separate temporary sessions and large outputs from profile data. Sweep stale files at startup
+  and hourly, using Windows directory isolation instead of POSIX permissions.
+
+## 2.0.0
+
+- Default WSL MCP sessions to headless Windows Chrome and Windows Node.js under Program Files.
+  Explicit PLAYWRIGHT_EXECUTABLE_PATH retains the Linux launch path.
+- Add a loopback-only live viewer with exclusive manual control and handback.
+  A takeover stops the batch between steps. A disconnected controller leaves AI paused.
+- Keep the primary Chrome profile in %LOCALAPPDATA%/PlaywrightFast/Chrome.
+  Concurrent sessions and explicit resets use temporary contexts.
+- Translate WSL upload, screenshot and large-output paths.
+
 ## 1.5.0 — 2026-09-24
 
 - Simplify the Skill around purpose-sized evidence and continuation conventions; move recovery

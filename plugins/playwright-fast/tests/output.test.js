@@ -111,7 +111,7 @@ test("MCP run returns compact text and original error classification through ser
   const { createRequire } = require("node:module");
   const filename = path.resolve(__dirname, "../scripts/server.js");
   const nativeRequire = createRequire(filename);
-  const source = (await fs.readFile(filename, "utf8")).split("const input = readline.createInterface")[0];
+  const source = (await fs.readFile(filename, "utf8")).split('if (process.platform !== "win32"')[0];
   const original = { ok: false, failureKind: "page", error: "visible failure", outputs: { log: "line\n".repeat(30000) }, stepResults: [{ index: 1, ok: false }] };
   const sandbox = {
     require: name => name === "./output" ? { compactOutputs: result => compactOutputs(result, { tempDir }) } : nativeRequire(name),
