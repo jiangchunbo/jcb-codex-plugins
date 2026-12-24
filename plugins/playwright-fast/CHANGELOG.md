@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.0
+
+- Return one image whenever screenshot options are supplied, even with default evidence.
+- Report document commit, redirects and available HTTP and DOM state on failed navigation.
+- Enforce evaluate timeouts from the host, including element and frame evaluations.
+  Already running page code can continue after the host stops waiting.
+- Guide agents to batch known work, wait for concrete results and avoid repeated diagnostics.
+
 ## 4.0.0
 
 - Replace the HTTP viewer and takeover lock with native Windows Chrome windows.

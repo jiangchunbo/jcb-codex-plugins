@@ -171,7 +171,26 @@ function estimateContractBudget(contract) {
     : { ms: browserBudgetMs, contributors: browserContributors };
 }
 
-function suggestedNextAction(failureKind) {
+async function withDeadline(operation, ms, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function suggestedNextAction(failureKind, navigation) {
+  if (navigation) {
+    if (navigation.committed && navigation.hasText)
+      return "A document loaded. Verify the current URL and check the intended target once without navigating again. Do not replay a submission.";
+    return "Check the destination, redirect and network evidence before changing the approach. Do not repeatedly evaluate an unstable page or replay a submission.";
+  }
   if (failureKind === "contract") return "Correct all reported contract fields together and rerun the same compact flow.";
   return "Inspect failureObservation if present. Preserve the page and use one scoped observe/read without repeating the failed expectation, only if more evidence is needed; use diag for visual diagnostics. Do not replay completed mutations; omit top-level url during diagnosis.";
 }
@@ -546,7 +565,7 @@ function classifyFailure(error, phase) {
   if (error instanceof ContractError) return "contract";
   if (error instanceof AssertionError) return "assertion";
   if (error instanceof PopupError) return "page";
-  if (phase === "navigation" || phase.includes(":goto")) return "navigation";
+  if (phase === "navigation" || phase.endsWith(":goto") || phase.endsWith(":reload")) return "navigation";
   if (phase === "responses") return "network";
   if (phase.includes(":evaluate")) return "runtime";
   if (phase === "ready" || phase.startsWith("step:") || phase.startsWith("expect:")) return "locator";
@@ -750,10 +769,63 @@ class FlowRuntime {
   }
 
   async navigate(url, { waitUntil = "domcontentloaded", timeoutMs } = {}) {
-    const response = await this.page.goto(url, { waitUntil, ...(timeoutMs ? { timeout: timeoutMs } : {}) });
-    if (response === null) {
-      await this.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const page = this.page;
+    const state = { waitUntil, committed: false, redirected: false };
+    const committed = frame => { if (frame === page.mainFrame()) state.committed = true; };
+    const response = res => {
+      const request = res.request();
+      if (!request.isNavigationRequest() || res.frame() !== page.mainFrame()) return;
+      state.httpStatus = res.status();
+      if (request.redirectedFrom()) state.redirected = true;
+    };
+    page.on("framenavigated", committed);
+    page.on("response", response);
+    try {
+      const options = { waitUntil, timeout: timeoutMs };
+      const result = url === undefined ? await page.reload(options) : await page.goto(url, options);
+      if (result === null) {
+        await withDeadline(() => page.evaluate(() => new Promise(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)))),
+          timeoutMs || this.defaultTimeoutMs, "Timed out waiting for same-document rendering");
+      }
+    } catch (error) {
+      // The old document may still be readable after a failed request. Do not attribute it to the destination.
+      if (state.committed) {
+        try {
+          Object.assign(state, await withDeadline(() => page.evaluate(() => ({
+            readyState: document.readyState,
+            hasText: /\S/.test(document.body?.innerText || ""),
+          })), 200, "Document probe timed out"));
+        } catch {
+          state.readyState = "unavailable";
+        }
+      }
+      this.navigationFailure = state;
+      throw error;
+    } finally {
+      page.off("framenavigated", committed);
+      page.off("response", response);
     }
+  }
+
+  async evaluateStep(step, timeoutMs) {
+    const input = { expression: step.expression, arg: step.arg, expires: Date.now() + timeoutMs };
+    if (step.target) {
+      const target = effectiveStepTarget(step);
+      const fuzzy = await this.resolveImplicitFuzzyLocator(target, this.locate(target));
+      const resolved = await this.resolveUniqueVisibleLocator(fuzzy.locator);
+      return resolved.locator.evaluate((element, { expression, arg, expires }) => {
+        if (Date.now() >= expires) throw new Error("Evaluation expired before dispatch");
+        const evaluated = eval(expression);
+        return typeof evaluated === "function" ? evaluated(element, arg) : evaluated;
+      }, input, { timeout: timeoutMs });
+    }
+    const target = await this.resolveEvaluationTarget(step.frame);
+    return target.evaluate(({ expression, arg, expires }) => {
+      if (Date.now() >= expires) throw new Error("Evaluation expired before dispatch");
+      const evaluated = eval(expression);
+      return typeof evaluated === "function" ? evaluated(arg) : evaluated;
+    }, input);
   }
 
   async runStep(step, outputs) {
@@ -774,40 +846,15 @@ class FlowRuntime {
       return;
     }
     if (step.op === "reload") {
-      await this.page.reload({ waitUntil: step.waitUntil || "domcontentloaded", ...(step.timeoutMs ? { timeout: step.timeoutMs } : {}) });
+      await this.navigate(undefined, step);
       return;
     }
     if (step.op === "evaluate") {
+      // A timer in the renderer cannot run while Chrome is busy or changing documents.
       const timeoutMs = step.timeoutMs || this.defaultTimeoutMs;
-      let value;
-      if (step.target) {
-        const exactLocator = this.locate(effectiveStepTarget(step));
-        const fuzzy = await this.resolveImplicitFuzzyLocator(effectiveStepTarget(step), exactLocator);
-        const resolved = await this.resolveUniqueVisibleLocator(fuzzy.locator);
-        value = await resolved.locator.evaluate(
-          (element, { expression, arg }) => {
-            const evaluated = eval(expression);
-            return typeof evaluated === "function" ? evaluated(element, arg) : evaluated;
-          },
-          { expression: step.expression, arg: step.arg },
-          { timeout: timeoutMs },
-        );
-      } else {
-        const target = await this.resolveEvaluationTarget(step.frame);
-        value = await target.evaluate(
-          ({ expression, arg, timeoutMs: evaluationTimeoutMs }) => {
-            const evaluated = eval(expression);
-            const result = typeof evaluated === "function" ? evaluated(arg) : evaluated;
-            if (!result || typeof result.then !== "function") return result;
-            return Promise.race([
-              result,
-              new Promise((_, reject) => setTimeout(() => reject(new Error(`Evaluation timed out after ${evaluationTimeoutMs}ms`)), evaluationTimeoutMs)),
-            ]);
-          },
-          { expression: step.expression, arg: step.arg, timeoutMs },
-        );
-      }
-      outputs[step.as || "evaluation"] = value;
+      outputs[step.as || "evaluation"] = await withDeadline(
+        () => this.evaluateStep(step, timeoutMs), timeoutMs,
+        `Evaluation timed out after ${timeoutMs}ms. Page code may still be running. Do not replay mutations.`);
       return;
     }
     if ((step.op === "wait" && step.ms !== undefined) || step.op === "waitForTimeout") {
@@ -1360,7 +1407,7 @@ const contractSchema = {
       items: { type: "string" },
     },
     reset: { type: "boolean", description: "Discard browser, context, page, cookies, and storage before this run. Route changes do not require reset." },
-    screenshot: { type: "object", properties: { target: targetSchema, fullPage: { type: "boolean" }, path: { type: "string" } }, additionalProperties: false },
+    screenshot: { type: "object", description: "Request one image, even when evidence is omitted.", properties: { target: targetSchema, fullPage: { type: "boolean" }, path: { type: "string" } }, additionalProperties: false },
   },
   additionalProperties: false,
 };

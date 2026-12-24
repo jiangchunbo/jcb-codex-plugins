@@ -64,7 +64,10 @@ Reset contexts are isolated.
 
 The repository marketplace is declared in `.agents/plugins/marketplace.json`; plugin sources are under `plugins/`, and standalone skill sources are under `skills/`.
 
-## Playwright Fast 4.0.0
+## Playwright Fast 4.1.0
+
+Batch actions with their final check. A screenshot request now returns an image directly.
+After a navigation timeout, check the returned document state before retrying.
 
 The user and agent can interact with the same native page. Avoid submitting the same
 action twice. Standard links and synchronous popups opened by the agent are directed

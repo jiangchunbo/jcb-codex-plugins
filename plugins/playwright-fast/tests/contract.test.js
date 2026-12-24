@@ -885,7 +885,9 @@ test(`MCP captures purpose-sized evidence and preserves screenshot contracts`, {
       }
     }
     const viewportPath = path.join(directory,'viewport.png');
-    assert.equal((await run({evidence:'visual',screenshot:{path:viewportPath}})).result.ok,true);
+    const viewport = await run({screenshot:{path:viewportPath}});
+    assert.equal(viewport.result.ok,true);
+    assert.ok(viewport.image);
     assert.deepEqual(dimensions(viewportPath),[640,480]);
     const framePath = path.join(directory,'frame.png');
     const framed = await run({steps:[{op:'setContent',html:`<iframe srcdoc="<section><div id='box' style='width:90px;height:40px;background:red'></div></section>"></iframe>`}],
@@ -906,6 +908,13 @@ test(`MCP captures purpose-sized evidence and preserves screenshot contracts`, {
     const earlier=await run({steps:[{op:'click',target:{css:'#absent'},timeoutMs:50}],evidence:'visual',screenshot:{path:earlierPath,target:{css:'#absent'}}});
     assert.equal(earlier.result.phase,'step:0:click');
     assert.equal(fs.existsSync(earlierPath),true);
+    const slow = await run({steps:[
+      {op:'evaluate',target:{css:'body'},expression:'() => new Promise(resolve => setTimeout(resolve, 750))',timeoutMs:200},
+      {op:'evaluate',expression:'true',as:'continued'}
+    ]});
+    assert.equal(slow.result.ok,false);
+    assert.match(slow.result.error,/Evaluation timed out/);
+    assert.equal(slow.result.outputs?.continued,undefined);
     console.log('LOCAL_EVIDENCE '+JSON.stringify({mode:'mcp',directory,metrics}));
   } finally {
     await client.stop();

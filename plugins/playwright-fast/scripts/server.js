@@ -199,6 +199,7 @@ class PersistentRuntime {
   async run(contract) {
     const started = performance.now();
     const evidence = contract?.evidence || "ultra";
+    const wantsImage = !!contract?.screenshot || evidence === "visual" || evidence === "diag";
     const outputs = {};
     const observations = [];
     const routeCalls = [];
@@ -305,7 +306,7 @@ class PersistentRuntime {
         phase = "responses";
         await responseCapture.wait();
       }
-      if (evidence === "visual" || evidence === "diag") {
+      if (wantsImage) {
         phase = "screenshot";
         image = await flow.screenshot(contract.screenshot,
           screenshotTimeoutMs(this.defaultTimeoutMs, this.defaultNavigationTimeoutMs));
@@ -344,7 +345,8 @@ class PersistentRuntime {
       if (!localScreenshotFailure && failureKind === "locator" && this.page && !this.page.isClosed()) {
         try { failureObservation = await observe(this.page.locator("body"), { maxChars: 2500, timeoutMs: 500, preferDialog: true }); } catch {}
       }
-      if (!localScreenshotFailure && failureKind !== "contract" && (evidence === "visual" || evidence === "diag") && !image && this.page && !this.page.isClosed()) {
+      const evaluationTimeout = phase.endsWith(":evaluate") && compactError(error).startsWith("Evaluation timed out");
+      if (flow?.navigationFailure?.committed !== false && !localScreenshotFailure && !evaluationTimeout && failureKind !== "contract" && wantsImage && !image && this.page && !this.page.isClosed()) {
         try {
           image = await this.page.screenshot({
             ...(contract?.screenshot?.path ? { path: contract.screenshot.path } : {}),
@@ -370,7 +372,9 @@ class PersistentRuntime {
           viewport: this.page?.viewportSize() || null,
           error: compactError(error),
           ...(error.issues ? { contractErrors: error.issues } : {}),
-          nextAction: suggestedNextAction(failureKind),
+          ...(flow?.navigationFailure ? { navigation: flow.navigationFailure } : {}),
+          nextAction: evaluationTimeout ? "Stop. Check the current page state before continuing. Do not replay the timed-out operation."
+            : suggestedNextAction(failureKind, flow?.navigationFailure),
           ...(stepResults.length > 0 ? { stepResults } : {}),
           ...(Object.keys(outputs).length > 0 ? { outputs } : {}),
           ...(observations.length > 0 ? { observations } : {}),
@@ -392,7 +396,7 @@ class PersistentRuntime {
 const tools = [
   {
     name: "run",
-    description: "Run one batched Playwright contract on the persistent page. Browser and storage state can persist; request routes and resource blocking are scoped to this call.",
+    description: "Batch known actions, reads and the final check in one call. Use ready or target waits instead of fixed delays. A screenshot option requests an image. Routes and resource blocking last one call.",
     inputSchema: contractSchema,
   },
   {

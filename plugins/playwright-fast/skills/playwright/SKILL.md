@@ -27,7 +27,9 @@ task is finished, reset(warm=false) closes the task windows before hot reload.
 
 ## Normal path
 
-Batch known actions and their final check in one call:
+Decide what will prove completion first. Batch known actions, reads and the final check
+in one run. Split when the next decision depends on new information or user approval.
+For known read-only pages within budget, alternate `goto` and reads with distinct `as` keys.
 
 ```json
 {
@@ -52,8 +54,7 @@ A local visual check needs no accompanying page observation or computed-style du
 ```json
 {
   "steps": [{ "op": "focus", "target": { "label": "Name" } }],
-  "screenshot": { "target": { "testId": "name-field" } },
-  "evidence": "visual"
+  "screenshot": { "target": { "testId": "name-field" } }
 }
 ```
 
@@ -68,11 +69,20 @@ follow project viewport conventions. Reuse known fixture/setup definitions rathe
 them. Browser state persists; `routes` and `blockResourceTypes` last only for the current call.
 Include the same rules again when navigating, reloading, or requesting mocked data.
 
-Use locator readiness and waits for the resulting state, not fixed sleeps. `ready` runs once after
-entry navigation; later actions use a subsequent wait or assertion. `fill`/`type` use `value`.
-Keep default timeouts unless a particular operation is known to be slow.
+Wait for the result. Use fixed delays only to test timing itself.
+- On pages with slow unrelated scripts, use `"waitUntil":"commit"` with
+  `"ready":{"target":{"css":"main h1"},"state":"visible"}` when that heading proves readiness.
+- After an action use a target wait or final expectation. Entry `ready` runs only once.
+  `fill` and `type` use `value`.
+- For an image use a targeted `evaluate` with `async img => { await img.decode(); return img.naturalWidth }`.
+  For video wait for a decoded frame (readyState >= 2) and seek completion if seeking.
 
-`ultra` is the default. `visual` adds a screenshot; `health` adds console/page errors;
+On navigation failure check `url` and `navigation`. If committed with text at the expected
+destination, check the target once without reopening the page. Otherwise inspect the cause.
+After an evaluation timeout, page code may still run. Never replay a mutation automatically.
+If a second attempt adds no evidence, change approach or report the blocker.
+
+Providing `screenshot` requests one image directly. `ultra` is the default. `visual` adds a screenshot; `health` adds console/page errors;
 `diag` adds both and diagnostic context. On failure, use the reported cause to choose the next
 small action. Do not replay a business mutation merely because its diagnostics failed.
 

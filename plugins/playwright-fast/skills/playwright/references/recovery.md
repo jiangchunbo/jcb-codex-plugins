@@ -8,6 +8,11 @@ For unresolved locator/assertion failures, make one targeted scoped read with `u
 extra diagnostics are needed. Multiple matches require a more precise locator, not a longer timeout.
 Omit `url` during current-page diagnosis; repeat mock rules only if navigating or fetching again.
 
+For failed navigation, `navigation.committed:false` means the old page may still be present.
+Check the returned URL, `redirected` and available `httpStatus`. After commit, `readyState`
+and `hasText` can indicate a readable document. Confirm the intended target before continuing.
+An unavailable probe is inconclusive. Avoid polling a stalled renderer.
+
 A `page`/health failure after a click does not establish that the business action failed. Inspect
 the resulting state or receipt before deciding what completed; never automatically replay a save,
 submit, login, or other mutation to repair diagnostics or missing response capture. Treat accompanying

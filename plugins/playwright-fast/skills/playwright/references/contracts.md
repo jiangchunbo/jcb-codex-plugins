@@ -83,9 +83,11 @@ that avoids repeating login. Persistent browser state does not make network fixt
 
 ## Screenshots
 
-`evidence:"visual"` or `"diag"` captures one image. `screenshot.target` uses the same locator
+Supplying `screenshot`, `evidence:"visual"` or `"diag"` requests one image. `screenshot.target` uses the same locator
 shape as actions, including `within` and `frame`, and captures only that element. Without a target,
 the default is the viewport; `fullPage:true` explicitly selects the full page. Target and
 `fullPage:true` are mutually exclusive. `path` optionally saves the image in either mode.
 A missing screenshot target reports a locator failure without a replacement page screenshot.
-Failures in earlier actions retain their existing diagnostic behavior.
+The host stops waiting for `evaluate` at its step timeout, including target resolution.
+It skips fallback screenshots on evaluation timeout or uncommitted navigation failure.
+Already dispatched JavaScript may continue running.

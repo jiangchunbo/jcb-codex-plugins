@@ -1,6 +1,6 @@
 {
   "name": "playwright-fast",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Persistent, contract-driven Playwright automation for low-latency Codex browser work.",
   "author": {
     "name": "Chunbo Jiang"
