@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.0.0
+
+- Replace the HTTP viewer and takeover lock with native Windows Chrome windows.
+  Start minimized, with native sizing and concurrent browser interaction.
+- Use one dedicated persistent profile across MCP clients. Keep their task windows,
+  routes, response capture and reset contexts separate. Use a private WSL socket
+  and a Chrome debugging pipe. No browser-control TCP port is required.
+- Keep minimized pages rendering for input and screenshots. Redirect ordinary
+  new-window links and synchronous popup clicks to minimized windows.
+- Remove the idle timer that could close a window during direct user interaction.
+
 ## 3.0.1
 
 - Allocate scratch space only for running browsers, report shutdown errors, and document

@@ -562,10 +562,13 @@ function frameFromNameOrUrl(page, spec) {
 }
 
 class FlowRuntime {
-  constructor({ context, page, onPage, defaultTimeoutMs = DEFAULT_TIMEOUT_MS }) {
+  constructor({ context, page, onPage, openBackground, backgroundClick, owns, defaultTimeoutMs = DEFAULT_TIMEOUT_MS }) {
     this.context = context;
     this.page = page;
     this.onPage = onPage;
+    this.owns = owns;
+    this.openBackground = openBackground;
+    this.backgroundClick = backgroundClick;
     this.defaultTimeoutMs = defaultTimeoutMs;
   }
 
@@ -860,6 +863,7 @@ class FlowRuntime {
             }
           }
           if (optionValue === null) {
+            if (this.backgroundClick) return this.backgroundClick(resolved.locator, actionOptions);
             await resolved.locator.click(actionOptions);
             return;
           }
@@ -867,7 +871,16 @@ class FlowRuntime {
           await select.selectOption(optionValue, actionOptions);
           locatorFallback = "option-click-select";
         };
-        if (step.popup === "switch") {
+        if (this.openBackground) {
+          const url = await clickOrSelectOption();
+          if (url) {
+            const popup = await this.openBackground();
+            if (step.popup === "switch") await this.switchToPage(popup);
+            await popup.goto(url, { waitUntil: step.waitUntil || "domcontentloaded", ...actionOptions });
+          } else if (step.popup === "switch") {
+            throw new PopupError("No popup opened by click");
+          }
+        } else if (step.popup === "switch") {
           let popupWaitError;
           const popupPromise = this.context.waitForEvent("page", {
             timeout: step.timeoutMs || this.defaultTimeoutMs,
@@ -1004,6 +1017,7 @@ class FlowRuntime {
     if (blocked.size === 0 && rules.length === 0) return undefined;
     const handler = async (route) => {
       const request = route.request();
+      if (this.owns && !this.owns(request)) return route.fallback();
       if (blocked.has(request.resourceType())) {
         if (contract.captureRouteCalls) routeCalls.push({ method: request.method(), url: request.url(), action: "abort-resource" });
         await route.abort();
@@ -1101,6 +1115,7 @@ class FlowRuntime {
     };
     const handler = (response) => {
       const request = response.request();
+      if (this.owns && !this.owns(request)) return;
       const method = request.method().toUpperCase();
       for (const state of states) {
         const matches =
@@ -1297,7 +1312,7 @@ const contractSchema = {
     url: { type: "string", minLength: 1, description: "Optional entry URL." },
     viewport: {
       type: "object",
-      description: "Viewport for this run. When omitted, new-document flows use 1440x900 and continuation flows preserve the current viewport.",
+      description: "Viewport for this run. Normally follows the native window. After explicit emulation, continuation flows preserve it and new documents use 1440x900.",
       properties: { width: { type: "integer" }, height: { type: "integer" } },
       required: ["width", "height"],
       additionalProperties: false,

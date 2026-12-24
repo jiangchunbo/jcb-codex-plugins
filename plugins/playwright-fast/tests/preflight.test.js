@@ -8,7 +8,7 @@ const { validateContract } = require("../shared/contract");
 
 function loadRuntime() {
   const filename = path.resolve(__dirname, "../scripts/server.js");
-  const source = fs.readFileSync(filename, "utf8").split("const runtime = new PersistentRuntime();")[0];
+  const source = fs.readFileSync(filename, "utf8").split("const connections = new AsyncLocalStorage();")[0];
   return vm.runInNewContext(`${source}; PersistentRuntime`, {
     require: createRequire(filename), process, performance, setTimeout, clearTimeout,
   }, { filename });

@@ -69,12 +69,11 @@ Check these contract shapes before running:
 - Text and label targets without an explicit `exact` setting retry one substring match when no exact
   match exists; ambiguous matches still fail normally.
 
-New-document flows default to a `1440x900` viewport. Continuation contracts without a top-level
+New windows use native dimensions unless a viewport is specified. Continuation contracts without a top-level
 `url`, `goto`, or `setContent` preserve the current viewport, including targeted diagnostics.
 Top-level `timeoutMs` sets the default locator timeout, not a whole-flow deadline; it defaults to
 2 seconds. Navigation defaults to 5 seconds, and explicit operation timeouts are capped at
-30 seconds. The runtime otherwise uses a 5-second screenshot timeout,
-`domcontentloaded`, reduced motion, blocked service workers, and a 30-minute idle TTL. Follow
+30 seconds. The runtime uses a 5-second screenshot timeout and waits for `domcontentloaded` by default. Follow
 repository viewport rules when they differ. Read the router configuration before choosing a URL;
 Hash Router routes require `/#/...`.
 

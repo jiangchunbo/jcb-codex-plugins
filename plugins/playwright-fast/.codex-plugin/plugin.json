@@ -1,13 +1,13 @@
 {
   "name": "playwright-fast",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "description": "Persistent, contract-driven Playwright automation for low-latency Codex browser work.",
   "author": {
     "name": "Chunbo Jiang"
   },
   "interface": {
     "displayName": "Playwright Fast",
-    "shortDescription": "Run silent browser flows with live viewing and manual control on WSL.",
+    "shortDescription": "Use native Windows Chrome from WSL with simultaneous user and agent input.",
     "longDescription": "Exposes run, reset, and status tools backed by a reusable Playwright browser. Includes compact contracts and evidence, persistent storage, local adaptive routing through inherited HTTP/HTTPS proxies, WS/WSS-aware proxy selection, and context-owned HTTP connection pools. Optional delayed connection competition stays disabled by default.",
     "developerName": "Chunbo Jiang",
     "category": "Developer",

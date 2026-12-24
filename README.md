@@ -47,7 +47,7 @@ Then start a new Codex task. The installation provides:
 
 - `playwright-fast`: persistent Playwright MCP with visible nested contracts, forgiving common action syntax, SPA-aware navigation, scoped locators, response capture, and compact evidence
 - a pinned Playwright library under `~/.codex/runtimes/playwright-fast/`, installed before the plugin is updated
-- `playwright`: WSL MCP using headless Windows Chrome with optional live viewing and manual control
+- `playwright`: WSL MCP using native Windows Chrome, initially minimized
 - standalone JCB skills from `skills/*`, linked into `~/.codex/skills` when the destination is absent or already a symlink
 
 ## Update
@@ -57,15 +57,19 @@ Run `./install.sh` again. It refreshes the marketplace snapshot and reinstalls t
 The runtime installer reuses the Playwright package. Windows Chrome is required.
 The dedicated profile stays under `%LOCALAPPDATA%/PlaywrightFast/Chrome`. The plugin sweeps
 expired output files and abandoned temporary sessions at startup and hourly after 24 hours.
-The first active session serves its viewer at http://127.0.0.1:17441. Use the monitor URL
-returned by the tool for concurrent sessions.
+Open the corresponding Chrome window from the Windows taskbar to watch and interact.
+A private Unix socket connects WSL clients to one Windows Node process. Each client
+opens a separate minimized Chrome window. Normal windows share the dedicated profile.
+Reset contexts are isolated.
 
 The repository marketplace is declared in `.agents/plugins/marketplace.json`; plugin sources are under `plugins/`, and standalone skill sources are under `skills/`.
 
-## Playwright Fast 3.0.1
+## Playwright Fast 4.0.0
 
-Use the monitor URL to watch, take control, or hand the browser back to the agent.
-The MCP runs headless Windows Chrome from WSL. It does not install a Linux browser.
+The user and agent can interact with the same native page. Avoid submitting the same
+action twice. Standard links and synchronous popups opened by the agent are directed
+to minimized windows. Sites that require an opener relationship or trigger OS dialogs
+may require direct interaction. Chrome is controlled over a private debugging pipe.
 
 See the [release notes](plugins/playwright-fast/CHANGELOG.md),
 [routing guide](plugins/playwright-fast/skills/playwright/references/routing.md), and

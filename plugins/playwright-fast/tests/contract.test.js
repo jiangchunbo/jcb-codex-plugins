@@ -732,7 +732,7 @@ test("MCP entrypoint runs scoped popup, response, frame, goto, and evaluate flow
     assert.equal(status.browserSource, "windows-chrome");
     assert.match(status.chromiumVersion, /^\d+\./);
     assert.match(status.browserExecutablePath, /chrome\.exe$/i);
-    assert.match(status.monitorUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.equal(status.nativeWindow, true);
     assert.deepEqual(status.viewport, DEFAULT_VIEWPORT);
     client.write({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "run", arguments: ergonomicContract("mcp-ergonomic") } });
     const ergonomic = JSON.parse((await client.waitFor((message) => message.id === 8)).result.content[0].text);
@@ -864,7 +864,8 @@ test(`MCP captures purpose-sized evidence and preserves screenshot contracts`, {
           : purpose === 'focus' ? { op:'focus', target:{label:'Name'} }
           : { op:'click', target:{css:'#add'} };
         const steps = [{op:'setContent', html}, action];
-        if (!short) steps.push({op:'observe', as:'page'});
+        if (!short) steps.push({op:'observe', as:'page'},
+          {op:'evaluate', expression:'document.documentElement.scrollWidth', as:'contentWidth'});
         if (purpose === 'count') steps.push({op:'readText', target:{css:'#count'}, as:'count'});
         const visual = purpose !== 'count' || !short;
         const response = await run({viewport:{width:640,height:480}, steps,
@@ -874,7 +875,7 @@ test(`MCP captures purpose-sized evidence and preserves screenshot contracts`, {
         assert.equal(response.result.ok, true, JSON.stringify(response.result));
         if (purpose === 'count') assert.equal(response.result.outputs.count, '1');
         if (visual) {
-          assert.deepEqual(dimensions(shot), short ? [320,140] : [640,1200]);
+          assert.deepEqual(dimensions(shot), short ? [320,140] : [response.result.outputs.contentWidth,1200]);
           assert.deepEqual(Buffer.from(response.image.data, 'base64'), fs.readFileSync(shot));
         }
         else assert.equal(response.image, undefined);

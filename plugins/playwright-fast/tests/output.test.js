@@ -117,7 +117,7 @@ test("MCP run returns compact text and original error classification through ser
     require: name => name === "./output" ? { compactOutputs: result => compactOutputs(result, { tempDir }) } : nativeRequire(name),
     process, performance, setTimeout, clearTimeout, original,
   };
-  const callTool = vm.runInNewContext(`${source}; runtime.run = async () => ({ result: original }); callTool`, sandbox, { filename });
+  const callTool = vm.runInNewContext(`${source}; (name, args) => connections.run({ runtime: {run: async () => ({ result: original })} }, () => callTool(name,args))`, sandbox, { filename });
   const reply = await callTool("run", {});
   assert.equal(reply.isError, false);
   const result = JSON.parse(reply.content[0].text);

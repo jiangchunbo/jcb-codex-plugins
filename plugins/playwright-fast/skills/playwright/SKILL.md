@@ -10,20 +10,20 @@ collect the evidence needed for the task, and stop when it supports the conclusi
 Use the persistent `playwright-fast` MCP `run` directly; no preliminary `status` is needed.
 Continue in the same executing agent after the first browser call.
 
-## Live viewing and handback on WSL
+## Native Windows Chrome
 
-The MCP launches headless Windows Chrome. Share the returned monitorUrl when the user wants
-to watch or take control. The first active server uses http://127.0.0.1:17441 and a dedicated
-persistent profile. Concurrent servers use their own URLs and temporary contexts.
-Use status to recover a running session's URL. The viewer starts read-only.
-On human takeover stop issuing actions. A disconnected controller can reopen the link,
-take control again and explicitly hand back. After handback inspect the current state before
-continuing. Never replay a partially completed batch. Reset switches this server to temporary
-storage without deleting saved profile data.
+Windows Chrome starts minimized. Tell the user to open the task window from the Windows
+taskbar to watch or interact, then minimize it again when finished. No viewer URL or
+exclusive handoff is needed. Never raise or focus the OS window for automation.
+Each MCP connection has a separate window in a shared dedicated Chrome profile.
+The user can edit the same page at any time. Recheck the relevant state if the page
+changes, especially before submitting. Do not replay a mutation just because the page
+changed. Use ordinary click actions for links and popup:"switch" for popup flows.
+Avoid opening windows via evaluate. Operations stay on the task page when the user
+opens another tab. A reset switches the connection to temporary storage.
 
-For an authorized MCP upgrade, when the current browser is idle and the task is finished,
-close it gracefully with reset(warm=false) before reloading the server. This lets Chrome
-flush pending persistent cookies. Never interrupt a manual session or discard unsaved work.
+For planned upgrades, let the user save open work before closing Chrome. When the
+task is finished, reset(warm=false) closes the task windows before hot reload.
 
 ## Normal path
 
@@ -63,7 +63,7 @@ backend integration. Do not add viewports, health checks, or repeat captures onc
 
 ## Continuation conventions
 
-Omit `url` to continue in the current page and viewport. New-document flows default to 1440×900;
+Omit `url` to continue in the current page and viewport. Default flows follow the native window size;
 follow project viewport conventions. Reuse known fixture/setup definitions rather than rewriting
 them. Browser state persists; `routes` and `blockResourceTypes` last only for the current call.
 Include the same rules again when navigating, reloading, or requesting mocked data.
