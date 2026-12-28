@@ -87,7 +87,11 @@ Supplying `screenshot`, `evidence:"visual"` or `"diag"` requests one image. `scr
 shape as actions, including `within` and `frame`, and captures only that element. Without a target,
 the default is the viewport; `fullPage:true` explicitly selects the full page. Target and
 `fullPage:true` are mutually exclusive. `path` optionally saves the image in either mode.
-A missing screenshot target reports a locator failure without a replacement page screenshot.
+For an individual pending `img`, target the image directly. The capture scrolls a lazy image
+into view and waits for decoding within the same timeout. Container screenshots do not wait
+for all descendant images. For video, check that seeking has finished and a frame is available.
+A failed screenshot is never repeated for diagnostics. A missing target reports a locator failure.
+`health` includes console and page errors. `diag` includes these diagnostics and a screenshot.
 The host stops waiting for `evaluate` at its step timeout, including target resolution.
 It skips fallback screenshots on evaluation timeout or uncommitted navigation failure.
 Already dispatched JavaScript may continue running.

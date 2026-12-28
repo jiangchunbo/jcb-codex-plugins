@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.1
+
+- Coordinate context-wide route changes with window shutdown across MCP clients.
+- Reuse locator counts within a step and honor short click timeouts during element inspection.
+- Bring a pending lazy image into view and wait for its pixels within the target screenshot budget.
+- Stop retrying failed screenshots as diagnostics. Preserve the original failure and prior results.
+- Shorten the agent workflow and prioritize one scoped result per task.
+
 ## 4.1.0
 
 - Return one image whenever screenshot options are supplied, even with default evidence.

@@ -13,6 +13,10 @@ Check the returned URL, `redirected` and available `httpStatus`. After commit, `
 and `hasText` can indicate a readable document. Confirm the intended target before continuing.
 An unavailable probe is inconclusive. Avoid polling a stalled renderer.
 
+If a screenshot failed, use prior outputs to determine which actions completed. Only request
+another capture if it is still needed and the cause has changed. If a second attempt brings
+no new evidence, change approach or report the blocker.
+
 A `page`/health failure after a click does not establish that the business action failed. Inspect
 the resulting state or receipt before deciding what completed; never automatically replay a save,
 submit, login, or other mutation to repair diagnostics or missing response capture. Treat accompanying

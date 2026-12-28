@@ -248,7 +248,8 @@ class PersistentRuntime {
       }
       if ((contract.routes || []).length > 0 || (contract.blockResourceTypes || []).length > 0) {
         phase = "routes";
-        routeHandler = await flow.installNetworkRules(contract, routeCalls);
+        // Context routing updates every open page. Do not close another client's window mid-update.
+        routeHandler = await exclusive(() => flow.installNetworkRules(contract, routeCalls));
       }
       if ((contract.captureResponses || []).length > 0) {
         phase = "responses";
@@ -346,7 +347,9 @@ class PersistentRuntime {
         try { failureObservation = await observe(this.page.locator("body"), { maxChars: 2500, timeoutMs: 500, preferDialog: true }); } catch {}
       }
       const evaluationTimeout = phase.endsWith(":evaluate") && compactError(error).startsWith("Evaluation timed out");
-      if (flow?.navigationFailure?.committed !== false && !localScreenshotFailure && !evaluationTimeout && failureKind !== "contract" && wantsImage && !image && this.page && !this.page.isClosed()) {
+      // A failed screenshot already consumed its budget. Never repeat it for diagnostics.
+      if (wantsImage && phase !== "screenshot" && !evaluationTimeout && failureKind !== "contract"
+          && flow?.navigationFailure?.committed !== false && this.page && !this.page.isClosed()) {
         try {
           image = await this.page.screenshot({
             ...(contract?.screenshot?.path ? { path: contract.screenshot.path } : {}),
@@ -388,7 +391,7 @@ class PersistentRuntime {
       };
     } finally {
       responseCapture?.dispose();
-      if (routeHandler && this.context) await this.context.unroute("**/*", routeHandler).catch(() => {});
+      if (routeHandler && this.context) await exclusive(() => this.context.unroute("**/*", routeHandler)).catch(() => {});
     }
   }
 }
@@ -396,7 +399,7 @@ class PersistentRuntime {
 const tools = [
   {
     name: "run",
-    description: "Batch known actions, reads and the final check in one call. Use ready or target waits instead of fixed delays. A screenshot option requests an image. Routes and resource blocking last one call.",
+    description: "Reuse the current page by omitting url. Batch known actions, reads and the final check. Use target waits. screenshot.target prepares a lazy image before capture. Routes and blocking last one call.",
     inputSchema: contractSchema,
   },
   {

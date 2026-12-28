@@ -594,9 +594,17 @@ class FlowRuntime {
   async screenshot(options = {}, timeout) {
     const { target, fullPage, path } = options;
     const captureOptions = { ...(path ? { path } : {}), timeout };
-    return target
-      ? this.locate(target).screenshot(captureOptions)
-      : this.page.screenshot({ ...captureOptions, fullPage: Boolean(fullPage) });
+    if (!target) return this.page.screenshot({ ...captureOptions, fullPage: Boolean(fullPage) });
+
+    // A lazy image can have a stable box before Chrome even requests its pixels.
+    const locator = this.locate(target);
+    const deadline = performance.now() + timeout;
+    await withDeadline(() => locator.evaluate(async element => {
+      if (!(element instanceof HTMLImageElement) || element.complete) return;
+      if (element.loading === "lazy") element.scrollIntoView({ behavior: "instant", block: "nearest" });
+      await element.decode();
+    }, undefined, { timeout }), timeout, "Timed out preparing screenshot target");
+    return locator.screenshot({ ...captureOptions, timeout: Math.max(1, Math.ceil(deadline - performance.now())) });
   }
 
   async switchToPage(page) {
@@ -640,9 +648,9 @@ class FlowRuntime {
     return locator;
   }
 
-  async resolveUniqueVisibleLocator(locator) {
-    const count = await locator.count();
-    if (count <= 1) return { locator };
+  async resolveUniqueVisibleLocator(locator, knownCount) {
+    const count = knownCount ?? await locator.count();
+    if (count <= 1) return { locator, count };
     const visibleIndexes = await locator.evaluateAll((elements) => elements.flatMap((element, index) => {
       const box = element.getBoundingClientRect();
       const style = getComputedStyle(element);
@@ -650,53 +658,34 @@ class FlowRuntime {
         ? [index]
         : [];
     }));
-    if (visibleIndexes.length !== 1) return { locator };
-    return { locator: locator.nth(visibleIndexes[0]), locatorFallback: "unique-visible-match" };
+    if (visibleIndexes.length !== 1) return { locator, count };
+    return { locator: locator.nth(visibleIndexes[0]), count: 1, locatorFallback: "unique-visible-match" };
   }
 
   async resolveImplicitFuzzyLocator(target, locator) {
     const fuzzyKind = target.label !== undefined ? "label" : target.text !== undefined ? "text" : null;
-    if (target.exact !== undefined || fuzzyKind === null || await locator.count() !== 0) return { locator };
+    if (target.exact !== undefined || fuzzyKind === null) return { locator };
+    const count = await locator.count();
+    if (count) return { locator, count };
     const fallback = this.locate({ ...target, exact: false });
-    if (await fallback.count() === 0) return { locator };
-    return { locator: fallback, locatorFallback: `${fuzzyKind}-substring` };
+    const matches = await fallback.count();
+    if (!matches) return { locator, count };
+    return { locator: fallback, count: matches, locatorFallback: `${fuzzyKind}-substring` };
   }
 
-  async resolveClickLocator(target, locator, locatorFallback) {
+  async resolveClickLocator(target, { locator, count }, strategy, options) {
+    // Reuse the match count for this step only. Playwright re-resolves the locator on click.
     let candidate = locator;
-    let strategy = locatorFallback;
-
-    if (await candidate.count() === 0 && target.placeholder !== undefined) {
-      candidate = this.locate({
-        text: target.placeholder,
-        exact: target.exact,
-        first: target.first,
-        nth: target.nth,
-        hasText: target.hasText,
-        within: target.within,
-        frame: target.frame,
-      });
-      const visible = await this.resolveUniqueVisibleLocator(candidate);
+    const fallbackText = target.placeholder ?? (target.role === "button" ? target.name : undefined);
+    if (count === 0 && fallbackText !== undefined) {
+      const { exact, first, nth, hasText, within, frame } = target;
+      const fallback = this.locate({ text: fallbackText, exact, first, nth, hasText, within, frame });
+      const visible = await this.resolveUniqueVisibleLocator(fallback);
       candidate = visible.locator;
-      strategy = "placeholder-text";
+      count = visible.count;
+      strategy = target.placeholder !== undefined ? "placeholder-text" : "button-name-interactive-ancestor";
     }
-
-    if (await candidate.count() === 0 && target.role === "button") {
-      candidate = this.locate({
-        text: target.name,
-        exact: target.exact,
-        first: target.first,
-        nth: target.nth,
-        hasText: target.hasText,
-        within: target.within,
-        frame: target.frame,
-      });
-      strategy = "button-name-interactive-ancestor";
-    }
-    const visible = await this.resolveUniqueVisibleLocator(candidate);
-    candidate = visible.locator;
-    strategy = strategy || visible.locatorFallback;
-    if (await candidate.count() !== 1) return { locator };
+    if (count !== 1) return { locator };
 
     if (target.text === undefined && !(target.role === "button" && target.name !== undefined)) {
       const ancestorDistance = await candidate.evaluate((element) => {
@@ -712,7 +701,7 @@ class FlowRuntime {
           distance += 1;
         }
         return -1;
-      });
+      }, undefined, options);
       if (ancestorDistance > 0) {
         return {
           locator: candidate.locator(`xpath=ancestor-or-self::*[${ancestorDistance + 1}]`),
@@ -743,7 +732,7 @@ class FlowRuntime {
         distance += 1;
       }
       return -1;
-    });
+    }, undefined, options);
     if (ancestorDistance === 0) return { locator: candidate, ...(strategy ? { locatorFallback: strategy } : {}) };
     if (ancestorDistance < 0) return { locator: candidate, ...(strategy ? { locatorFallback: strategy } : {}) };
 
@@ -813,7 +802,7 @@ class FlowRuntime {
     if (step.target) {
       const target = effectiveStepTarget(step);
       const fuzzy = await this.resolveImplicitFuzzyLocator(target, this.locate(target));
-      const resolved = await this.resolveUniqueVisibleLocator(fuzzy.locator);
+      const resolved = await this.resolveUniqueVisibleLocator(fuzzy.locator, fuzzy.count);
       return resolved.locator.evaluate((element, { expression, arg, expires }) => {
         if (Date.now() >= expires) throw new Error("Evaluation expired before dispatch");
         const evaluated = eval(expression);
@@ -868,13 +857,13 @@ class FlowRuntime {
     const canPreferVisible = step.op !== "readAllText" && !(step.op === "wait" && ["hidden", "detached"].includes(step.state));
     const fuzzyResolved = await this.resolveImplicitFuzzyLocator(target, locator);
     const initiallyResolved = canPreferVisible
-      ? await this.resolveUniqueVisibleLocator(fuzzyResolved.locator)
+      ? await this.resolveUniqueVisibleLocator(fuzzyResolved.locator, fuzzyResolved.count)
       : fuzzyResolved;
     const resolvedLocator = initiallyResolved.locator;
     let locatorFallback = fuzzyResolved.locatorFallback || initiallyResolved.locatorFallback;
     switch (step.op) {
       case "click": {
-        const resolved = await this.resolveClickLocator(target, resolvedLocator, locatorFallback);
+        const resolved = await this.resolveClickLocator(target, initiallyResolved, locatorFallback, actionOptions);
         locatorFallback = resolved.locatorFallback;
         const clickOrSelectOption = async () => {
           let optionLocator = resolved.locator;
@@ -887,12 +876,13 @@ class FlowRuntime {
               ? candidate.text.includes(requested.text)
               : candidate.text === requested.text);
             return option?.value ?? null;
-          }, { text: target.text, exact: target.exact });
+          }, { text: target.text, exact: target.exact }, actionOptions);
           if (optionValue === null && target.text !== undefined) {
             const resolvedIsInteractive = await resolved.locator.evaluate((element) =>
               ["button", "a", "summary", "uni-button"].includes(element.tagName.toLowerCase()) ||
               element.getAttribute("role") === "button" ||
               (element.tagName.toLowerCase() === "input" && ["button", "submit", "reset"].includes(element.getAttribute("type"))),
+              undefined, actionOptions,
             );
             if (!resolvedIsInteractive) {
               const optionCandidates = this.locate({ css: "option", within: target.within, frame: target.frame });
