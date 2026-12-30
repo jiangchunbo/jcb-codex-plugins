@@ -205,6 +205,7 @@ class PersistentRuntime {
     const routeCalls = [];
     const stepResults = [];
     const locatorFallbacks = [];
+    const clickDestinations = [];
     let phase = "contract";
     let routeHandler;
     let responseCapture;
@@ -289,6 +290,7 @@ class PersistentRuntime {
         try {
           const stepMetadata = await flow.runStep(step, outputs);
           const stepResult = { index, op: step.op, ok: true, elapsedMs: Math.round(performance.now() - stepStarted) };
+          if (stepMetadata?.destination) clickDestinations.push({ index, destination: stepMetadata.destination });
           if (stepMetadata?.locatorFallback) {
             stepResult.locatorFallback = stepMetadata.locatorFallback;
             locatorFallbacks.push({ index, strategy: stepMetadata.locatorFallback });
@@ -323,6 +325,7 @@ class PersistentRuntime {
           id: String(contract.id || "flow").slice(0, 80),
           runtime: runtimeLabel(),
           windowId: this.pages.get(this.page),
+          ...(clickDestinations.length ? { clickDestinations } : {}),
           ...(evidence === "diag" ? { routing: this.routing?.status() } : {}),
           ...(this.routing?.config.warnings.length ? { routingWarnings: this.routing.config.warnings } : {}),
           elapsedMs: Math.round(performance.now() - started),
@@ -351,11 +354,8 @@ class PersistentRuntime {
       if (wantsImage && phase !== "screenshot" && !evaluationTimeout && failureKind !== "contract"
           && flow?.navigationFailure?.committed !== false && this.page && !this.page.isClosed()) {
         try {
-          image = await this.page.screenshot({
-            ...(contract?.screenshot?.path ? { path: contract.screenshot.path } : {}),
-            fullPage: false,
-            timeout: screenshotTimeoutMs(this.defaultTimeoutMs, this.defaultNavigationTimeoutMs),
-          });
+          image = await flow.screenshot({ path: contract.screenshot?.path, lossless: contract.screenshot?.lossless },
+            screenshotTimeoutMs(this.defaultTimeoutMs, this.defaultNavigationTimeoutMs));
         } catch {}
       }
       this.runs += 1;
@@ -365,6 +365,7 @@ class PersistentRuntime {
           id: String(contract?.id || "flow").slice(0, 80),
           runtime: runtimeLabel(),
           windowId: this.pages.get(this.page),
+          ...(clickDestinations.length ? { clickDestinations } : {}),
           ...(evidence === "diag" ? { routing: this.routing?.status() } : {}),
           ...(this.routing?.config.warnings.length ? { routingWarnings: this.routing.config.warnings } : {}),
           phase,
@@ -399,7 +400,7 @@ class PersistentRuntime {
 const tools = [
   {
     name: "run",
-    description: "Reuse the current page by omitting url. Batch known actions, reads and the final check. Use target waits. screenshot.target prepares a lazy image before capture. Routes and blocking last one call.",
+    description: "Batch known actions, reads and the final check. Omit url to continue. For links use popup:follow to stay with the destination. Observe with compact:true for names. Viewport previews are JPEG unless lossless:true.",
     inputSchema: contractSchema,
   },
   {
@@ -443,7 +444,7 @@ async function callTool(name, args) {
       compact.outputArtifact.path = compact.outputArtifact.path.replace(/^([a-z]):/i, (_, drive) => "/mnt/" + drive.toLowerCase()).replaceAll("\\", "/");
     }
     const content = [{ type: "text", text: JSON.stringify(compact) }];
-    if (image) content.push({ type: "image", data: image.toString("base64"), mimeType: "image/png" });
+    if (image) content.push({ type: "image", data: image.toString("base64"), mimeType: image[0] === 0xff ? "image/jpeg" : "image/png" });
     const toolExecutionFailed = !result.ok && ["contract", "runtime"].includes(result.failureKind);
     return { content, isError: toolExecutionFailed };
   }

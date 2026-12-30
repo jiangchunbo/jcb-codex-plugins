@@ -12,6 +12,7 @@ async function observe(locator, step = {}) {
   }
   const snapshot = await locator.ariaSnapshot({ timeout: step.timeoutMs || 2000 });
   const safeSnapshot = snapshot.replace(/^(\s*- (?:textbox|searchbox|spinbutton|combobox)(?:\s+"(?:[^"\\]|\\.)*")?(?:\s+\[[^\]]*\])*)\s*:.*$/gm, '$1');
+  if (step.compact) return { scope, ariaSnapshot: safeSnapshot.slice(0, maxChars), truncated: safeSnapshot.length > maxChars };
   const metadata = await locator.evaluate((root) => {
     const controls = [], dialogs = [], editors = [];
     const limit = 40, scanLimit = 4000;

@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.2.0
+
+- Follow a link in the current window or a background popup with one click. Keep strict popup checks.
+- Skip the metadata scan for compact observations.
+- Use JPEG for transient viewport previews with animations disabled. Preserve lossless PNG on request,
+  element and full-page capture defaults, and file formats for saved screenshots.
+- Batch discovery with navigation in the agent workflow.
+
 ## 4.1.1
 
 - Coordinate context-wide route changes with window shutdown across MCP clients.

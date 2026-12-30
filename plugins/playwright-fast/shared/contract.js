@@ -149,7 +149,7 @@ function estimateContractBudget(contract) {
     } else if (step.op === "reload" || step.op === "setContent") {
       serial.push({ path: navigationPath, ms: step.timeoutMs || navigationTimeoutMs });
       if (step.op === "setContent") currentDocumentUrl = undefined;
-    } else if (step.op === "click" && step.popup === "switch") {
+    } else if (step.op === "click" && step.popup) {
       if (step.timeoutMs) serial.push({ path: timeoutPath, ms: 3 * step.timeoutMs });
       else serial.push({ path: "timeoutMs", ms: 2 * defaultTimeoutMs }, { path: "navigationTimeoutMs", ms: navigationTimeoutMs });
     } else {
@@ -383,12 +383,12 @@ function validateContractSemantics(contract) {
     if (step.waitUntil !== undefined) assertContract(supportedWaitUntil.has(step.waitUntil), `${label}.waitUntil is unsupported`);
     if (step.popup !== undefined) {
       assertContract(step.op === "click", `${label}.popup is only supported for click`);
-      assertContract(step.popup === "switch", `${label}.popup must be switch`);
     }
     if (step.waitUntil !== undefined) {
-      const supportsWaitUntil = step.op === "setContent" || step.op === "goto" || step.op === "reload" || (step.op === "click" && step.popup === "switch");
+      const supportsWaitUntil = step.op === "setContent" || step.op === "goto" || step.op === "reload" || (step.op === "click" && step.popup);
       assertContract(supportsWaitUntil, `${label}.waitUntil requires setContent, goto, reload, or a popup click`);
     }
+    if (step.compact !== undefined) assertContract(step.op === "observe", `${label}.compact requires observe`);
     if (step.frame !== undefined) assertContract(step.op === "evaluate", `${label}.frame is only supported directly on evaluate; other steps use target.frame`);
     if (step.as !== undefined) assertContract(typeof step.as === "string" && step.as.length > 0, `${label}.as must be a non-empty string`);
     if (step.delay !== undefined) assertContract(typeof step.delay === "number" && Number.isFinite(step.delay) && step.delay >= 0, `${label}.delay must be a non-negative number`);
@@ -594,7 +594,12 @@ class FlowRuntime {
   async screenshot(options = {}, timeout) {
     const { target, fullPage, path } = options;
     const captureOptions = { ...(path ? { path } : {}), timeout };
-    if (!target) return this.page.screenshot({ ...captureOptions, fullPage: Boolean(fullPage) });
+    if (!target) {
+      // Only transient viewport previews use lossy encoding. Saved captures retain their file format.
+      const preview = !path && !fullPage && !options.lossless;
+      return this.page.screenshot({ ...captureOptions, fullPage: Boolean(fullPage),
+        ...(preview ? { type: "jpeg", quality: 85, animations: "disabled" } : {}) });
+    }
 
     // A lazy image can have a stable box before Chrome even requests its pixels.
     const locator = this.locate(target);
@@ -860,6 +865,7 @@ class FlowRuntime {
       ? await this.resolveUniqueVisibleLocator(fuzzyResolved.locator, fuzzyResolved.count)
       : fuzzyResolved;
     const resolvedLocator = initiallyResolved.locator;
+    let destination;
     let locatorFallback = fuzzyResolved.locatorFallback || initiallyResolved.locatorFallback;
     switch (step.op) {
       case "click": {
@@ -909,13 +915,21 @@ class FlowRuntime {
           locatorFallback = "option-click-select";
         };
         if (this.openBackground) {
+          const before = this.page.url();
           const url = await clickOrSelectOption();
           if (url) {
             const popup = await this.openBackground();
-            if (step.popup === "switch") await this.switchToPage(popup);
+            if (step.popup) await this.switchToPage(popup);
+            destination = "popup";
             await popup.goto(url, { waitUntil: step.waitUntil || "domcontentloaded", ...actionOptions });
           } else if (step.popup === "switch") {
-            throw new PopupError("No popup opened by click");
+            throw new PopupError(this.page.url() !== before
+              ? "Expected a popup but the current URL changed. Check the destination without clicking again."
+              : "No popup opened by click");
+          } else if (step.popup === "follow" || this.page.url() !== before) {
+            destination = "current";
+            if (step.waitUntil && step.waitUntil !== "commit")
+              await this.page.waitForLoadState(step.waitUntil, actionOptions);
           }
         } else if (step.popup === "switch") {
           let popupWaitError;
@@ -930,6 +944,16 @@ class FlowRuntime {
           if (!popup) throw new PopupError(compactError(popupWaitError));
           await this.switchToPage(popup);
           await popup.waitForLoadState(step.waitUntil || "domcontentloaded", actionOptions);
+        } else if (step.popup === "follow") {
+          // Direct Playwright fixtures use real popups instead of the Windows click guard.
+          let opened;
+          const capture = page => { opened = page; };
+          this.page.once("popup", capture);
+          try { await clickOrSelectOption(); }
+          finally { this.page.off("popup", capture); }
+          if (opened) await this.switchToPage(opened);
+          destination = opened ? "popup" : "current";
+          if (step.waitUntil !== "commit") await this.page.waitForLoadState(step.waitUntil || "domcontentloaded", actionOptions);
         } else await clickOrSelectOption();
         break;
       }
@@ -975,7 +999,7 @@ class FlowRuntime {
       case "readComputedStyle": outputs[step.as || "computedStyle"] = await readStyles(resolvedLocator, step.properties, actionOptions); break;
       default: throw new ContractError(`Unsupported step operation: ${step.op}`);
     }
-    return locatorFallback ? { locatorFallback } : undefined;
+    return { locatorFallback, destination };
   }
 
   async checkExpectation(expectation) {
@@ -1292,7 +1316,8 @@ const stepSchema = {
     as: { type: "string", minLength: 1, description: "Output key for reads/evaluate." },
     timeoutMs: { type: "integer", minimum: 1, maximum: MAX_OPERATION_TIMEOUT_MS, description: "Per-operation timeout. For readAllText, waits for the first match to attach before reading all matches." },
     waitUntil: { type: "string", enum: [...supportedWaitUntil] },
-    popup: { type: "string", enum: ["switch"], description: "On click, atomically wait for and switch to the new page." },
+    compact: { type: "boolean", description: "Observe just the accessibility snapshot without a second DOM scan." },
+    popup: { type: "string", enum: ["switch", "follow"], description: "Follow a link in either window with follow. Use switch to require a popup." },
     expression: { type: "string", minLength: 1, description: "Page expression or function expression for evaluate; optional arg is available and passed to functions." },
     arg: {},
     frame: frameSchema,
@@ -1397,7 +1422,7 @@ const contractSchema = {
       items: { type: "string" },
     },
     reset: { type: "boolean", description: "Discard browser, context, page, cookies, and storage before this run. Route changes do not require reset." },
-    screenshot: { type: "object", description: "Request one image, even when evidence is omitted.", properties: { target: targetSchema, fullPage: { type: "boolean" }, path: { type: "string" } }, additionalProperties: false },
+    screenshot: { type: "object", description: "Request one image, even when evidence is omitted.", properties: { lossless: { type: "boolean", description: "Return PNG instead of a JPEG viewport preview." }, target: targetSchema, fullPage: { type: "boolean" }, path: { type: "string" } }, additionalProperties: false },
   },
   additionalProperties: false,
 };

@@ -889,8 +889,15 @@ test(`MCP captures purpose-sized evidence and preserves screenshot contracts`, {
     assert.equal(viewport.result.ok,true);
     assert.ok(viewport.image);
     assert.deepEqual(dimensions(viewportPath),[640,480]);
+    const preview = await run({screenshot:{}, steps:[{op:'observe',compact:true}]});
+    assert.equal(preview.image.mimeType,'image/jpeg');
+    assert.match(preview.result.outputs.observe.ariaSnapshot,/Validate/);
+    assert.equal(preview.result.outputs.observe.controls,undefined);
+    const original = await run({screenshot:{lossless:true}});
+    assert.equal(original.image.mimeType,'image/png');
+    assert.deepEqual([...Buffer.from(original.image.data,'base64').subarray(1,4)],[80,78,71]);
     const framePath = path.join(directory,'frame.png');
-    const framed = await run({steps:[{op:'setContent',html:`<iframe srcdoc="<section><div id='box' style='width:90px;height:40px;background:red'></div></section>"></iframe>`}],
+    const framed = await run({steps:[{op:'setContent',html:`<iframe style="border:0;display:block" srcdoc="<section><div id='box' style='width:90px;height:40px;background:red'></div></section>"></iframe>`}],
       evidence:'visual',screenshot:{path:framePath,target:{frame:{css:'iframe'},within:{css:'section'},css:'#box'}}});
     assert.equal(framed.result.ok,true,JSON.stringify(framed.result));
     assert.deepEqual(dimensions(framePath),[90,40]);

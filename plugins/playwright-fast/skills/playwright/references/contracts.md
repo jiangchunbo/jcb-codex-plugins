@@ -81,7 +81,19 @@ Reuse existing browser state. Provide cookies and origin-scoped `localStorage` i
 that avoids repeating login. Persistent browser state does not make network fixtures persistent.
 
 
+## Links and observation
+
+For a link that may open in either window, use `popup:"follow"` on the click.
+`clickDestinations` identifies the step and the current or popup window. Verify the
+intended target after the click. Staying in the current window alone does not prove
+a navigation. Use `popup:"switch"` to require a new window.
+`observe` with `compact:true` returns only scope, the bounded ARIA snapshot and truncation flag.
+
 ## Screenshots
+
+An unsaved viewport preview uses JPEG at quality 85 with animations disabled.
+Use `lossless:true` for PNG with animations left alone. Target, full-page and saved
+captures retain normal Playwright behavior. For files choose the format by extension.
 
 Supplying `screenshot`, `evidence:"visual"` or `"diag"` requests one image. `screenshot.target` uses the same locator
 shape as actions, including `within` and `frame`, and captures only that element. Without a target,
