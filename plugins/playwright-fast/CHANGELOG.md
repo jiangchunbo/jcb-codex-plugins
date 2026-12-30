@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.2.1
+
+- Streamline the agent workflow for tool discovery, focused reads, visual checks and verification.
+  Keep the MCP tools and browser runtime unchanged.
+
 ## 4.2.0
 
 - Follow a link in the current window or a background popup with one click. Keep strict popup checks.
